@@ -11,9 +11,9 @@ use alacritty_terminal::vte::ansi::{self as ansi, NamedColor};
 use iced::alignment::Vertical;
 use iced::font::{Style as FontStyle, Weight as FontWeight};
 use iced::mouse::{Cursor, ScrollDelta};
-use iced::widget::canvas::{Path, Text};
+use iced::widget::canvas::{Frame, Path, Text};
 use iced::widget::container;
-use iced::{Color, Element, Length, Point, Rectangle, Size, Theme};
+use iced::{Color, Element, Font, Length, Point, Rectangle, Size, Theme};
 use iced_core::clipboard::Kind as ClipboardKind;
 use iced_core::keyboard::{Key, Modifiers};
 use iced_core::mouse::{self, Click};
@@ -25,11 +25,23 @@ use iced_graphics::geometry::Stroke;
 
 pub struct TerminalView<'a> {
     term: &'a Terminal,
+    /// False: the view only draws. Keys and the mouse do nothing in it.
+    takes_input: bool,
 }
 
 impl<'a> TerminalView<'a> {
     pub fn show(term: &'a Terminal) -> Element<'a, Event> {
-        container(Self { term })
+        Self::element(term, true)
+    }
+
+    /// Shows the terminal, but keys and the mouse do nothing in it. Use it
+    /// while another part of the window owns the input, for example a menu.
+    pub fn show_inert(term: &'a Terminal) -> Element<'a, Event> {
+        Self::element(term, false)
+    }
+
+    fn element(term: &'a Terminal, takes_input: bool) -> Element<'a, Event> {
+        container(Self { term, takes_input })
             .width(Length::Fill)
             .height(Length::Fill)
             .style(|_| term.theme.container_style())
@@ -220,7 +232,7 @@ impl<'a> TerminalView<'a> {
             cursor_x,
             cursor_y,
             &terminal_content.terminal_size,
-            terminal_content.grid.display_offset(),
+            terminal_content.display_offset,
         );
 
         // Handle command or selection update based on terminal mode and modifiers
@@ -330,17 +342,38 @@ impl<'a> TerminalView<'a> {
             } => match &key {
                 // Use the physical character key for bindings even when text is None (e.g., Ctrl/Cmd combos)
                 Key::Character(k) => {
+                    // Use the modifiers of this key press. The stored ones
+                    // are stale when the view is new and the keys were
+                    // already held, for example after a tab switch.
+                    state.keyboard_modifiers = *modifiers;
+
                     let lower = k.to_ascii_lowercase();
                     binding_action = self.term.bindings.get_action(
                         InputKind::Char(lower),
-                        state.keyboard_modifiers,
+                        *modifiers,
                         last_content.terminal_mode,
                     );
 
+                    // Ctrl+Shift+<key> without a binding belongs to the
+                    // application (tab shortcuts). Do not send it to the shell.
+                    let is_app_shortcut =
+                        modifiers.contains(Modifiers::CTRL | Modifiers::SHIFT);
+
                     // If no binding matched, only write printable text (when provided)
-                    if binding_action == BindingAction::Ignore {
-                        if let Some(c) = text {
-                            return Some(Command::Write(c.as_bytes().to_vec()));
+                    if binding_action == BindingAction::Ignore
+                        && !is_app_shortcut
+                    {
+                        // With Alt held, a platform can give no text. The
+                        // key itself is the text then.
+                        let typed = match text {
+                            Some(text) => Some(text.as_str()),
+                            None if modifiers.alt() => Some(k.as_str()),
+                            None => None,
+                        };
+                        if let Some(typed) = typed {
+                            return Some(Command::Write(key_bytes(
+                                typed, *modifiers,
+                            )));
                         }
                     }
                 },
@@ -367,8 +400,10 @@ impl<'a> TerminalView<'a> {
             },
             BindingAction::Paste => {
                 if let Some(data) = clipboard.read(ClipboardKind::Standard) {
-                    let input: Vec<u8> = data.bytes().collect();
-                    return Some(Command::Write(input));
+                    let bracketed = last_content
+                        .terminal_mode
+                        .contains(TermMode::BRACKETED_PASTE);
+                    return Some(Command::Write(paste_bytes(&data, bracketed)));
                 }
             },
             BindingAction::Copy => {
@@ -435,8 +470,8 @@ impl Widget<Event, Theme, iced::Renderer> for TerminalView<'_> {
         let state = tree.state.downcast_ref::<TerminalViewState>();
         let content = self.term.backend.renderable_content();
         let term_size = content.terminal_size;
-        let cell_width = term_size.cell_width as f32;
-        let cell_height = term_size.cell_height as f32;
+        let cell_width = term_size.cell_width;
+        let cell_height = term_size.cell_height;
         let font_size = self.term.font.size;
         let font_scale_factor = self.term.font.scale_factor;
         let layout_offset_x = layout.position().x;
@@ -444,10 +479,12 @@ impl Widget<Event, Theme, iced::Renderer> for TerminalView<'_> {
 
         let geom = self.term.cache.draw(renderer, viewport.size(), |frame| {
             // Precompute constants used in the inner loop
-            let display_offset = content.grid.display_offset() as f32;
+            let display_offset = content.display_offset as f32;
             let cell_size = Size::new(cell_width, cell_height);
             let half_w = cell_width * 0.5;
             let half_h = cell_height * 0.5;
+            let show_cursor =
+                content.terminal_mode.contains(TermMode::SHOW_CURSOR);
             // We use the background pallete color as a default
             // because the widget global background color must be the same
             let default_bg = self
@@ -455,52 +492,73 @@ impl Widget<Event, Theme, iced::Renderer> for TerminalView<'_> {
                 .theme
                 .get_color(ansi::Color::Named(NamedColor::Background));
 
-            let mut last_line: Option<i32> = None;
-            let mut bg_batch_rect = BackgroundRect::default();
+            let fill_background = |frame: &mut Frame, run: BackgroundRun| {
+                // Whole pixels: two runs side by side share one edge,
+                // so no line of the default background shows between them.
+                let left = (layout_offset_x
+                    + run.start_col as f32 * cell_width)
+                    .round();
+                let right =
+                    (layout_offset_x + run.end_col as f32 * cell_width).round();
+                let top = layout_offset_y
+                    + ((run.line as f32 + display_offset) * cell_height);
+                frame.fill_rectangle(
+                    Point::new(left, top),
+                    Size::new(right - left, cell_height),
+                    run.color,
+                );
+            };
+            let fill_text_run = |frame: &mut Frame, run: TextRun| {
+                frame.fill_text(Text {
+                    content: run.content,
+                    position: Point::new(run.x, run.center_y),
+                    font: run.font,
+                    size: iced_core::Pixels(font_size),
+                    color: run.color,
+                    align_x: Alignment::Left,
+                    align_y: Vertical::Center,
+                    shaping: Shaping::Advanced,
+                    line_height: LineHeight::Relative(font_scale_factor),
+                    ..Default::default()
+                });
+            };
 
-            for indexed in content.grid.display_iter() {
+            let mut last_line: Option<i32> = None;
+            let mut bg_run: Option<BackgroundRun> = None;
+            let mut text_run: Option<TextRun> = None;
+
+            for indexed in &content.cells {
                 // Compute per-cell geometry cheaply
                 let line = indexed.point.line.0;
-                let col = indexed.point.column.0 as f32;
+                let col = indexed.point.column.0;
+                let flags = indexed.cell.flags;
 
                 // Resolve position point for this cell
-                let x = layout_offset_x + (col * cell_width);
+                let x = layout_offset_x + (col as f32 * cell_width);
                 let y = layout_offset_y
                     + (((line as f32) + display_offset) * cell_height);
                 let cell_center_y = y + half_h;
-                let cell_center_x = x + half_w;
 
                 // Resolve colors for this cell
-                let mut fg = self.term.theme.get_color(indexed.fg);
-                let mut bg = self.term.theme.get_color(indexed.bg);
+                let mut fg = self.term.theme.get_color(indexed.cell.fg);
+                let mut bg = self.term.theme.get_color(indexed.cell.bg);
 
-                // If the new line was detected,
-                // need to flush pending background rect and init the new one
+                // Runs never continue on another line
                 if last_line != Some(line) {
-                    if bg_batch_rect.can_flush() {
-                        let line = last_line.unwrap_or(line);
-                        frame.fill(
-                            &bg_batch_rect.build(line),
-                            bg_batch_rect.color,
-                        );
+                    if let Some(run) = bg_run.take() {
+                        fill_background(frame, run);
                     }
-
+                    if let Some(run) = text_run.take() {
+                        fill_text_run(frame, run);
+                    }
                     last_line = Some(line);
-                    bg_batch_rect = BackgroundRect::default()
-                        .with_cell_height(cell_height)
-                        .with_display_offset(display_offset)
-                        .with_layout_offset_y(layout_offset_y);
                 }
 
                 // Handle dim, inverse, and selected text
-                if indexed
-                    .cell
-                    .flags
-                    .intersects(cell::Flags::DIM | cell::Flags::DIM_BOLD)
-                {
+                if flags.intersects(cell::Flags::DIM | cell::Flags::DIM_BOLD) {
                     fg.a *= 0.7;
                 }
-                if indexed.cell.flags.contains(cell::Flags::INVERSE)
+                if flags.contains(cell::Flags::INVERSE)
                     || content
                         .selectable_range
                         .is_some_and(|r| r.contains(indexed.point))
@@ -510,43 +568,34 @@ impl Widget<Event, Theme, iced::Renderer> for TerminalView<'_> {
 
                 // Batch draw backgrounds: skip default background (container already paints it)
                 if bg != default_bg {
-                    if bg_batch_rect.can_extend(bg, x) {
+                    match &mut bg_run {
                         // Same color and contiguous: extend current run
-                        bg_batch_rect.extend(cell_width);
-                    } else {
-                        // New colored run (or non-contiguous): flush previous run if any
-                        if bg_batch_rect.can_flush() {
-                            frame.fill(
-                                &bg_batch_rect.build(line),
-                                bg_batch_rect.color,
-                            );
-                        }
-
-                        // Start a new run but do not draw yet; wait for potential extensions
-                        bg_batch_rect = BackgroundRect::default()
-                            .with_cell_height(cell_height)
-                            .with_display_offset(display_offset)
-                            .with_layout_offset_y(layout_offset_y)
-                            .activate()
-                            .with_color(bg)
-                            .with_start_x(x)
-                            .with_width(cell_width);
+                        Some(run) if run.color == bg && run.end_col == col => {
+                            run.end_col += 1;
+                        },
+                        // New colored run: draw the previous one, if any
+                        _ => {
+                            if let Some(run) = bg_run.take() {
+                                fill_background(frame, run);
+                            }
+                            bg_run = Some(BackgroundRun {
+                                color: bg,
+                                line,
+                                start_col: col,
+                                end_col: col + 1,
+                            });
+                        },
                     }
-                } else if bg_batch_rect.can_flush() {
-                    // Background returns to default, flush current background rect and init the new one
-                    frame.fill(&bg_batch_rect.build(line), bg_batch_rect.color);
-
-                    bg_batch_rect = BackgroundRect::default()
-                        .with_cell_height(cell_height)
-                        .with_display_offset(display_offset)
-                        .with_layout_offset_y(layout_offset_y);
+                } else if let Some(run) = bg_run.take() {
+                    // Background returns to default
+                    fill_background(frame, run);
                 }
 
                 // Draw hovered hyperlink underline (rare; keep per-cell for correctness)
                 if content.hovered_hyperlink.as_ref().is_some_and(|range| {
                     range.contains(&indexed.point)
                         && range.contains(&state.mouse_position_on_grid)
-                }) || indexed.cell.flags.contains(cell::Flags::UNDERLINE)
+                }) || flags.contains(cell::Flags::UNDERLINE)
                 {
                     let underline_height = y + cell_size.height;
                     let underline = Path::line(
@@ -562,37 +611,80 @@ impl Widget<Event, Theme, iced::Renderer> for TerminalView<'_> {
                 }
 
                 // Handle cursor rendering
-                if content.grid.cursor.point == indexed.point
-                    && content.terminal_mode.contains(TermMode::SHOW_CURSOR)
-                {
+                let is_cursor_cell =
+                    show_cursor && content.cursor_point == indexed.point;
+                if is_cursor_cell {
                     let cursor_color =
                         self.term.theme.get_color(content.cursor.fg);
-                    let cursor_rect =
-                        Path::rectangle(Point::new(x, y), cell_size);
-                    frame.fill(&cursor_rect, cursor_color);
+                    frame.fill_rectangle(
+                        Point::new(x, y),
+                        cell_size,
+                        cursor_color,
+                    );
+                    // The block has the text color. Draw the character on
+                    // it with the background color, or it is not visible.
+                    fg = bg;
                 }
 
                 // Draw text
-                if indexed.c != ' ' && indexed.c != '\t' {
-                    if content.grid.cursor.point == indexed.point
-                        && content.terminal_mode.contains(TermMode::APP_CURSOR)
-                    {
-                        fg = bg;
+                let c = indexed.cell.c;
+                let is_spacer = flags.intersects(
+                    cell::Flags::WIDE_CHAR_SPACER
+                        | cell::Flags::LEADING_WIDE_CHAR_SPACER,
+                );
+                if c == ' ' || c == '\t' || is_spacer {
+                    // A blank ends the run: no ligature contains one
+                    if let Some(run) = text_run.take() {
+                        fill_text_run(frame, run);
                     }
-                    // Resolve font style (bold/italic) from cell flags
-                    let mut font = self.term.font.font_type;
-                    if indexed
-                        .cell
-                        .flags
-                        .intersects(cell::Flags::BOLD | cell::Flags::DIM_BOLD)
-                    {
-                        font.weight = FontWeight::Bold;
+                    continue;
+                }
+
+                // Resolve font style (bold/italic) from cell flags
+                let mut font = self.term.font.font_type;
+                if flags.intersects(cell::Flags::BOLD | cell::Flags::DIM_BOLD) {
+                    font.weight = FontWeight::Bold;
+                }
+                if flags.contains(cell::Flags::ITALIC) {
+                    font.style = FontStyle::Italic;
+                }
+
+                // Neighbor cells with the same style are drawn as one text.
+                // The font can then shape them together (ligatures), and
+                // the renderer gets one text for each word, not each cell.
+                let joins_run = is_run_char(c) && !is_cursor_cell;
+                if joins_run {
+                    match &mut text_run {
+                        Some(run) if run.accepts(col, fg, font) => {
+                            run.push(c);
+                            continue;
+                        },
+                        _ => {},
                     }
-                    if indexed.cell.flags.contains(cell::Flags::ITALIC) {
-                        font.style = FontStyle::Italic;
-                    }
-                    let text = Text {
-                        content: indexed.cell.c.to_string(),
+                }
+                if let Some(run) = text_run.take() {
+                    fill_text_run(frame, run);
+                }
+
+                if joins_run {
+                    text_run = Some(TextRun::new(
+                        c,
+                        col,
+                        Point::new(x, cell_center_y),
+                        fg,
+                        font,
+                    ));
+                } else {
+                    // Other characters can come from a fallback font with
+                    // another width. Each one is centered on its own cells.
+                    let cell_center_x =
+                        if flags.contains(cell::Flags::WIDE_CHAR) {
+                            x + cell_width
+                        } else {
+                            x + half_w
+                        };
+                    frame.fill_text(Text {
+                        content: c.to_string(),
                         position: Point::new(cell_center_x, cell_center_y),
                         font,
                         size: iced_core::Pixels(font_size),
@@ -602,17 +694,16 @@ impl Widget<Event, Theme, iced::Renderer> for TerminalView<'_> {
                         shaping: Shaping::Advanced,
                         line_height: LineHeight::Relative(font_scale_factor),
                         ..Default::default()
-                    };
-                    frame.fill_text(text);
+                    });
                 }
             }
 
-            // Flush any remaining background run at the end
-            if bg_batch_rect.can_flush() {
-                frame.fill(
-                    &bg_batch_rect.build(last_line.unwrap_or(0)),
-                    bg_batch_rect.color,
-                );
+            // Flush any remaining runs at the end
+            if let Some(run) = bg_run.take() {
+                fill_background(frame, run);
+            }
+            if let Some(run) = text_run.take() {
+                fill_text_run(frame, run);
             }
         });
 
@@ -634,8 +725,29 @@ impl Widget<Event, Theme, iced::Renderer> for TerminalView<'_> {
         let state = tree.state.downcast_mut::<TerminalViewState>();
         self.handle_resize(state, layout, shell);
 
+        if !self.takes_input {
+            // The release of the button will not come here. Without this,
+            // the selection follows the mouse again when input comes back.
+            state.is_dragged = false;
+            return;
+        }
+
         let is_cursor_in_layout = self.is_cursor_in_layout(cursor, layout);
         self.handle_focus(event, state, is_cursor_in_layout);
+
+        // The right button belongs to the application: it opens a menu.
+        if let iced::Event::Mouse(mouse::Event::ButtonPressed(
+            mouse::Button::Right,
+        )) = event
+        {
+            if let Some(position) =
+                cursor.position().filter(|_| is_cursor_in_layout)
+            {
+                shell.publish(Event::ContextMenu(self.term.id, position));
+                shell.capture_event();
+                return;
+            }
+        }
 
         let commands = match event {
             iced::Event::Mouse(mouse_event) if is_cursor_in_layout => self
@@ -743,80 +855,192 @@ impl operation::Focusable for TerminalViewState {
     }
 }
 
-#[derive(Default)]
-struct BackgroundRect {
-    display_offset: f32,
-    cell_height: f32,
-    layout_offset_y: f32,
-    is_active: bool,
+/// Cells of one line, side by side, with the same background color.
+/// `end_col` is the first column after the run.
+struct BackgroundRun {
     color: Color,
-    start_x: f32,
-    width: f32,
+    line: i32,
+    start_col: usize,
+    end_col: usize,
 }
 
-impl BackgroundRect {
-    fn with_display_offset(mut self, value: f32) -> Self {
-        self.display_offset = value;
-        self
+/// Characters of one line, side by side, with the same color and font.
+struct TextRun {
+    content: String,
+    /// Left edge of the first cell.
+    x: f32,
+    center_y: f32,
+    color: Color,
+    font: Font,
+    /// The column that continues the run.
+    next_col: usize,
+}
+
+impl TextRun {
+    fn new(
+        c: char,
+        col: usize,
+        position: Point,
+        color: Color,
+        font: Font,
+    ) -> Self {
+        Self {
+            content: String::from(c),
+            x: position.x,
+            center_y: position.y,
+            color,
+            font,
+            next_col: col + 1,
+        }
     }
 
-    fn with_cell_height(mut self, value: f32) -> Self {
-        self.cell_height = value;
-        self
+    fn accepts(&self, col: usize, color: Color, font: Font) -> bool {
+        self.next_col == col && self.color == color && self.font == font
     }
 
-    fn with_layout_offset_y(mut self, value: f32) -> Self {
-        self.layout_offset_y = value;
-        self
+    fn push(&mut self, c: char) {
+        let previous = self.content.chars().next_back();
+        if !is_word_pair(previous, c) {
+            self.content.push(WORD_JOINER);
+        }
+        self.content.push(c);
+        self.next_col += 1;
+    }
+}
+
+/// U+2060 WORD JOINER.
+///
+/// The text shaper (cosmic-text) shapes each "word" on its own, and it starts
+/// a new word at every position where a line can break: after `-`, `!`, `|`
+/// and others. That splits `->` or `!=` in two words, so the font cannot join
+/// them in a ligature. A joiner between the characters removes the break
+/// position. It has no width, and the font lookups skip it.
+/// The bytes for a character key without a binding.
+///
+/// Alt sends ESC before the character. Programs read that as Alt+key, for
+/// example Alt+B in a shell. Ctrl+Alt is AltGr on Windows, which types a
+/// character of its own, so it gets no ESC.
+fn key_bytes(text: &str, modifiers: Modifiers) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(text.len() + 1);
+    if modifiers.alt() && !modifiers.control() {
+        bytes.push(0x1b);
+    }
+    bytes.extend_from_slice(text.as_bytes());
+
+    bytes
+}
+
+/// The bytes for a pasted text.
+///
+/// A program that asked for bracketed paste gets the text between two
+/// markers, so it can tell a paste from typing. ESC is removed from the
+/// text, so the text cannot end the paste itself. Other programs get the
+/// text as typed keys, with Enter for each line break.
+pub(crate) fn paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
+    if bracketed {
+        let clean = text.replace(['\x1b', '\x03'], "");
+        [b"\x1b[200~".as_slice(), clean.as_bytes(), b"\x1b[201~"].concat()
+    } else {
+        text.replace("\r\n", "\r").replace('\n', "\r").into_bytes()
+    }
+}
+
+#[cfg(test)]
+mod input_tests {
+    use super::{key_bytes, paste_bytes, Modifiers};
+
+    #[test]
+    fn alt_sends_escape_before_the_character() {
+        assert_eq!(key_bytes("v", Modifiers::empty()), b"v");
+        assert_eq!(key_bytes("v", Modifiers::ALT), b"\x1bv");
+        assert_eq!(key_bytes("V", Modifiers::ALT | Modifiers::SHIFT), b"\x1bV");
+        assert_eq!(key_bytes("é", Modifiers::ALT), "\x1bé".as_bytes());
     }
 
-    fn with_width(mut self, value: f32) -> Self {
-        self.width = value;
-        self
+    #[test]
+    fn altgr_types_its_character_without_escape() {
+        assert_eq!(key_bytes("/", Modifiers::CTRL | Modifiers::ALT), b"/");
     }
 
-    fn with_start_x(mut self, value: f32) -> Self {
-        self.start_x = value;
-        self
+    #[test]
+    fn bracketed_paste_wraps_the_text_and_keeps_line_breaks() {
+        assert_eq!(
+            paste_bytes("one\ntwo", true),
+            b"\x1b[200~one\ntwo\x1b[201~"
+        );
+        assert_eq!(paste_bytes("", true), b"\x1b[200~\x1b[201~");
     }
 
-    fn with_color(mut self, value: Color) -> Self {
-        self.color = value;
-        self
+    #[test]
+    fn bracketed_paste_cannot_be_ended_by_the_text() {
+        assert_eq!(
+            paste_bytes("a\x1b[201~rm -rf\x03", true),
+            b"\x1b[200~a[201~rm -rf\x1b[201~"
+        );
     }
 
-    fn activate(mut self) -> Self {
-        self.is_active = true;
-        self
+    #[test]
+    fn plain_paste_presses_enter_for_each_line_break() {
+        assert_eq!(paste_bytes("one\r\ntwo\nthree", false), b"one\rtwo\rthree");
     }
+}
 
-    fn build(&self, line: i32) -> Path {
-        let flush_y = self.layout_offset_y
-            + ((line as f32 + self.display_offset) * self.cell_height);
-        Path::rectangle(
-            Point::new(self.start_x, flush_y),
-            Size::new(self.width, self.cell_height),
-        )
-    }
+const WORD_JOINER: char = '\u{2060}';
 
-    fn can_flush(&self) -> bool {
-        self.is_active && self.width > 0.0
-    }
+/// Letters and digits never have a break position between them.
+fn is_word_pair(previous: Option<char>, c: char) -> bool {
+    previous.is_some_and(|p| p.is_ascii_alphanumeric())
+        && c.is_ascii_alphanumeric()
+}
 
-    fn can_extend(&self, bg: Color, x: f32) -> bool {
-        self.is_active
-            && bg == self.color
-            && (self.start_x + self.width - x).abs() < f32::EPSILON
-    }
-
-    fn extend(&mut self, value: f32) {
-        self.width += value;
-    }
+/// Printable ASCII always comes from the terminal font, where every glyph
+/// has the cell width. So a run of these characters stays on the grid.
+fn is_run_char(c: char) -> bool {
+    c.is_ascii_graphic()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod text_run_tests {
+        use super::*;
+
+        fn run_of(text: &str) -> TextRun {
+            let mut chars = text.chars();
+            let mut run = TextRun::new(
+                chars.next().unwrap(),
+                0,
+                Point::ORIGIN,
+                Color::WHITE,
+                Font::MONOSPACE,
+            );
+            for c in chars {
+                run.push(c);
+            }
+            run
+        }
+
+        #[test]
+        fn joins_symbols_so_the_shaper_keeps_them_in_one_word() {
+            assert_eq!(run_of("->").content, "-\u{2060}>");
+            assert_eq!(run_of("!==").content, "!\u{2060}=\u{2060}=");
+        }
+
+        #[test]
+        fn adds_no_joiner_inside_letters_and_digits() {
+            assert_eq!(run_of("abc123").content, "abc123");
+            assert_eq!(run_of("x->y").content, "x\u{2060}-\u{2060}>\u{2060}y");
+        }
+
+        #[test]
+        fn continues_only_on_the_next_column_with_the_same_style() {
+            let run = run_of("ab");
+            assert!(run.accepts(2, Color::WHITE, Font::MONOSPACE));
+            assert!(!run.accepts(3, Color::WHITE, Font::MONOSPACE));
+            assert!(!run.accepts(2, Color::BLACK, Font::MONOSPACE));
+        }
+    }
 
     mod handle_left_button_pressed_tests {
         use super::*;

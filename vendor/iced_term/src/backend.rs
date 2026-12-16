@@ -12,13 +12,14 @@ use alacritty_terminal::term::search::{Match, RegexIter, RegexSearch};
 use alacritty_terminal::term::{
     self, cell::Cell, test::TermSize, viewport_to_point, Term, TermMode,
 };
-use alacritty_terminal::{tty, Grid};
+use alacritty_terminal::tty;
 use iced::keyboard::Modifiers;
 use iced_core::Size;
 use std::borrow::Cow;
 use std::cmp::min;
 use std::io::Result;
 use std::ops::{Index, RangeInclusive};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
@@ -77,8 +78,10 @@ pub enum LinkAction {
 
 #[derive(Clone, Copy, Debug)]
 pub struct TerminalSize {
-    pub cell_width: u16,
-    pub cell_height: u16,
+    /// Exact advance of one glyph. It is fractional, so a run of N glyphs
+    /// drawn as one text covers exactly N cells.
+    pub cell_width: f32,
+    pub cell_height: f32,
     num_cols: u16,
     num_lines: u16,
     layout_width: f32,
@@ -88,8 +91,8 @@ pub struct TerminalSize {
 impl Default for TerminalSize {
     fn default() -> Self {
         Self {
-            cell_width: 1,
-            cell_height: 1,
+            cell_width: 1.0,
+            cell_height: 1.0,
             num_cols: 80,
             num_lines: 50,
             layout_width: 80.0,
@@ -125,8 +128,8 @@ impl From<TerminalSize> for WindowSize {
         Self {
             num_lines: size.num_lines,
             num_cols: size.num_cols,
-            cell_width: size.cell_width,
-            cell_height: size.cell_height,
+            cell_width: size.cell_width.round() as u16,
+            cell_height: size.cell_height.round() as u16,
         }
     }
 }
@@ -136,45 +139,58 @@ pub struct Backend {
     size: TerminalSize,
     notifier: Notifier,
     last_content: RenderableContent,
+    wakeup_pending: Arc<AtomicBool>,
     pub(crate) url_regex: RegexSearch,
 }
 
 impl Backend {
     pub fn new(
         id: u64,
-        pty_event_proxy_sender: mpsc::Sender<Event>,
+        pty_event_proxy_sender: mpsc::UnboundedSender<Event>,
         settings: BackendSettings,
     ) -> Result<Self> {
         let pty_config = tty::Options {
             shell: Some(tty::Shell::new(settings.program, settings.args)),
             working_directory: settings.working_directory,
             env: settings.env,
-            ..tty::Options::default()
+            // Read what the program wrote before it ended. A command that
+            // prints its result and exits must not lose that result.
+            drain_on_exit: true,
+            // Quote the arguments like a C runtime expects them, so an
+            // argument with spaces arrives as one argument.
+            #[cfg(target_os = "windows")]
+            escape_args: true,
         };
 
         let config = term::Config::default();
         let terminal_size = TerminalSize::default();
         let pty = tty::new(&pty_config, terminal_size.into(), id)?;
 
-        let event_proxy = EventProxy(pty_event_proxy_sender);
+        let wakeup_pending = Arc::new(AtomicBool::new(false));
+        let event_proxy = EventProxy {
+            sender: pty_event_proxy_sender,
+            wakeup_pending: wakeup_pending.clone(),
+        };
 
         let mut term = Term::new(config, &terminal_size, event_proxy.clone());
 
-        let cursor = term.grid_mut().cursor_cell().clone();
-
-        let initial_content = RenderableContent {
-            grid: term.grid().clone(),
-            selectable_range: None,
-            terminal_mode: *term.mode(),
+        let mut initial_content = RenderableContent {
             terminal_size,
-            cursor: cursor.clone(),
-            hovered_hyperlink: None,
+            ..RenderableContent::default()
         };
+        initial_content.snapshot(&mut term);
 
         let term = Arc::new(FairMutex::new(term));
 
-        let pty_event_loop =
-            EventLoop::new(term.clone(), event_proxy, pty, false, false)?;
+        // `true`: read what the program wrote before it ended.
+        let drain_on_exit = true;
+        let pty_event_loop = EventLoop::new(
+            term.clone(),
+            event_proxy,
+            pty,
+            drain_on_exit,
+            false,
+        )?;
 
         let notifier = Notifier(pty_event_loop.channel());
 
@@ -185,6 +201,7 @@ impl Backend {
             size: terminal_size,
             notifier,
             last_content: initial_content,
+            wakeup_pending,
             url_regex: RegexSearch::new(URL_REGEX).expect("invalid url regexp"),
         })
     }
@@ -196,11 +213,19 @@ impl Backend {
         match cmd {
             Command::ProcessAlacrittyEvent(event) => {
                 match event {
+                    // Clear the flag before the sync that follows this call.
+                    // Output parsed after this point queues a new wakeup.
+                    Event::Wakeup => {
+                        self.wakeup_pending.store(false, Ordering::Release);
+                    },
                     Event::Exit => {
                         action = Action::Shutdown;
                     },
                     Event::Title(title) => {
                         action = Action::ChangeTitle(title);
+                    },
+                    Event::ResetTitle => {
+                        action = Action::ResetTitle;
                     },
                     Event::PtyWrite(pty) => {
                         self.notifier.notify(pty.into_bytes())
@@ -253,27 +278,27 @@ impl Backend {
                 self.last_content.hovered_hyperlink = None;
             },
             LinkAction::Open => {
-                self.open_link();
+                self.open_link(terminal);
             },
         };
     }
 
-    fn open_link(&self) {
+    fn open_link(&self, terminal: &Term<EventProxy>) {
         if let Some(range) = &self.last_content.hovered_hyperlink {
             let start = range.start();
             let end = range.end();
+            let grid = terminal.grid();
 
-            let mut url = String::from(self.last_content.grid.index(*start).c);
-            for indexed in self.last_content.grid.iter_from(*start) {
+            let mut url = String::from(grid.index(*start).c);
+            for indexed in grid.iter_from(*start) {
                 url.push(indexed.c);
                 if indexed.point == *end {
                     break;
                 }
             }
 
-            open::that(url).unwrap_or_else(|_| {
-                panic!("link opening is failed");
-            })
+            // A link that fails to open must not close the terminal.
+            let _ = open::that(url);
         }
     }
 
@@ -399,20 +424,19 @@ impl Backend {
         terminal_size: &TerminalSize,
         display_offset: usize,
     ) -> Point {
-        let col = (x as usize) / (terminal_size.cell_width as usize);
+        let col = (x.max(0.0) / terminal_size.cell_width) as usize;
         let col = min(Column(col), Column(terminal_size.num_cols as usize - 1));
 
-        let line = (y as usize) / (terminal_size.cell_height as usize);
+        let line = (y.max(0.0) / terminal_size.cell_height) as usize;
         let line = min(line, terminal_size.num_lines as usize - 1);
 
         viewport_to_point(display_offset, Point::new(line, col))
     }
 
     fn selection_side(&self, x: f32) -> Side {
-        let cell_x = x as usize % self.size.cell_width as usize;
-        let half_cell_width = (self.size.cell_width as f32 / 2.0) as usize;
+        let cell_x = x.rem_euclid(self.size.cell_width);
 
-        if cell_x > half_cell_width {
+        if cell_x > self.size.cell_width / 2.0 {
             Side::Right
         } else {
             Side::Left
@@ -425,27 +449,43 @@ impl Backend {
         layout_size: Option<Size<f32>>,
         font_measure: Option<Size<f32>>,
     ) {
-        if let Some(size) = layout_size {
-            self.size.layout_height = size.height;
-            self.size.layout_width = size.width;
+        let mut size = self.size;
+
+        if let Some(layout) = layout_size {
+            size.layout_height = layout.height;
+            size.layout_width = layout.width;
         };
 
-        if let Some(size) = font_measure {
-            self.size.cell_height = size.height as u16;
-            self.size.cell_width = size.width as u16;
+        if let Some(measure) = font_measure {
+            // Whole pixels for the height keep every line at the same
+            // vertical subpixel position. The width stays exact.
+            size.cell_height = measure.height.floor().max(1.0);
+            size.cell_width = measure.width.max(1.0);
         }
 
-        let lines = (self.size.layout_height / self.size.cell_height as f32)
-            .floor() as u16;
-        let cols = (self.size.layout_width / self.size.cell_width as f32)
-            .floor() as u16;
-        if lines > 0 && cols > 0 {
-            self.size.num_lines = lines;
-            self.size.num_cols = cols;
-            self.notifier.on_resize(self.size.into());
+        let lines = (size.layout_height / size.cell_height).floor() as u16;
+        let cols = (size.layout_width / size.cell_width).floor() as u16;
+        if lines == 0 || cols == 0 {
+            return;
+        }
+        size.num_lines = lines;
+        size.num_cols = cols;
+
+        let grid_changed = size.num_lines != self.size.num_lines
+            || size.num_cols != self.size.num_cols;
+        let cell_changed = size.cell_width != self.size.cell_width
+            || size.cell_height != self.size.cell_height;
+        self.size = size;
+
+        // A resize makes the shell repaint. Send it only when it is real,
+        // or every event causes output, and that output causes an event.
+        if grid_changed || cell_changed {
+            self.notifier.on_resize(size.into());
+        }
+        if grid_changed {
             terminal.resize(TermSize::new(
-                self.size.num_cols as usize,
-                self.size.num_lines as usize,
+                size.num_cols as usize,
+                size.num_lines as usize,
             ));
         }
     }
@@ -477,17 +517,26 @@ impl Backend {
         }
     }
 
-    pub fn selectable_content(&self) -> String {
-        let content = self.renderable_content();
-        let mut result = String::new();
-        if let Some(range) = content.selectable_range {
-            for indexed in content.grid.display_iter() {
-                if range.contains(indexed.point) {
-                    result.push(indexed.c);
-                }
-            }
+    /// The text of the terminal: scrollback and screen, without the empty
+    /// lines at the start and at the end. `max_lines` keeps only the last
+    /// lines.
+    pub fn text(&self, max_lines: Option<usize>) -> String {
+        let text = {
+            let term = self.term.lock();
+            let start = Point::new(term.topmost_line(), Column(0));
+            let end = Point::new(term.bottommost_line(), term.last_column());
+            term.bounds_to_string(start, end)
+        };
+        let text = trim_blank_lines(&text);
+
+        match max_lines {
+            Some(count) => last_lines(text, count).to_string(),
+            None => text.to_string(),
         }
-        result
+    }
+
+    pub fn selectable_content(&self) -> String {
+        self.term.lock().selection_to_string().unwrap_or_default()
     }
 
     pub fn sync(&mut self) {
@@ -497,16 +546,7 @@ impl Backend {
     }
 
     fn internal_sync(&mut self, terminal: &mut Term<EventProxy>) {
-        let selectable_range = match &terminal.selection {
-            Some(s) => s.to_range(terminal),
-            None => None,
-        };
-
-        let cursor = terminal.grid_mut().cursor_cell().clone();
-        self.last_content.grid = terminal.grid().clone();
-        self.last_content.selectable_range = selectable_range;
-        self.last_content.cursor = cursor.clone();
-        self.last_content.terminal_mode = *terminal.mode();
+        self.last_content.snapshot(terminal);
         self.last_content.terminal_size = self.size;
     }
 
@@ -547,8 +587,44 @@ fn visible_regex_match_iter<'a>(
         .take_while(move |rm| rm.start().line <= viewport_end)
 }
 
+/// `text` without the empty lines at its start and at its end. The first
+/// line with text keeps its indentation.
+fn trim_blank_lines(text: &str) -> &str {
+    let text = text.trim_end();
+    let first_text = text.len() - text.trim_start().len();
+    let line_start =
+        text[..first_text].rfind('\n').map_or(0, |index| index + 1);
+
+    &text[line_start..]
+}
+
+/// The last `count` lines of `text`.
+fn last_lines(text: &str, count: usize) -> &str {
+    if count == 0 {
+        return "";
+    }
+
+    match text.rmatch_indices('\n').nth(count - 1) {
+        Some((index, _)) => &text[index + 1..],
+        None => text,
+    }
+}
+
+/// One visible cell and its position in the grid.
+#[derive(Debug, Clone)]
+pub struct RenderableCell {
+    pub point: Point,
+    pub cell: Cell,
+}
+
+/// What the view needs to draw one frame.
+///
+/// It holds the visible cells only. A copy of the whole grid includes the
+/// scrollback, and that copy on every event made the terminal slow.
 pub struct RenderableContent {
-    pub grid: Grid<Cell>,
+    pub cells: Vec<RenderableCell>,
+    pub display_offset: usize,
+    pub cursor_point: Point,
     pub hovered_hyperlink: Option<RangeInclusive<Point>>,
     pub selectable_range: Option<SelectionRange>,
     pub cursor: Cell,
@@ -556,10 +632,33 @@ pub struct RenderableContent {
     pub terminal_size: TerminalSize,
 }
 
+impl RenderableContent {
+    fn snapshot(&mut self, terminal: &mut Term<EventProxy>) {
+        self.selectable_range = match &terminal.selection {
+            Some(selection) => selection.to_range(terminal),
+            None => None,
+        };
+        self.cursor = terminal.grid_mut().cursor_cell().clone();
+        self.terminal_mode = *terminal.mode();
+
+        let grid = terminal.grid();
+        self.display_offset = grid.display_offset();
+        self.cursor_point = grid.cursor.point;
+        self.cells.clear();
+        self.cells
+            .extend(grid.display_iter().map(|indexed| RenderableCell {
+                point: indexed.point,
+                cell: indexed.cell.clone(),
+            }));
+    }
+}
+
 impl Default for RenderableContent {
     fn default() -> Self {
         Self {
-            grid: Grid::new(0, 0, 0),
+            cells: Vec::new(),
+            display_offset: 0,
+            cursor_point: Point::default(),
             hovered_hyperlink: None,
             selectable_range: None,
             cursor: Cell::default(),
@@ -576,10 +675,48 @@ impl Drop for Backend {
 }
 
 #[derive(Clone)]
-pub struct EventProxy(mpsc::Sender<Event>);
+pub struct EventProxy {
+    sender: mpsc::UnboundedSender<Event>,
+    /// True while a redraw request waits for the UI thread.
+    wakeup_pending: Arc<AtomicBool>,
+}
 
 impl EventListener for EventProxy {
+    /// The PTY thread calls this while it holds the terminal lock, and the
+    /// UI thread needs that lock to draw. So this function must never block:
+    /// with a bounded channel, a burst of output filled the channel and the
+    /// two threads waited for each other forever.
     fn send_event(&self, event: Event) {
-        let _ = self.0.blocking_send(event);
+        // One pending redraw request is enough. More of them only add work.
+        if matches!(event, Event::Wakeup)
+            && self.wakeup_pending.swap(true, Ordering::AcqRel)
+        {
+            return;
+        }
+
+        let _ = self.sender.send(event);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{last_lines, trim_blank_lines};
+
+    #[test]
+    fn trim_blank_lines_keeps_the_indentation_of_the_first_line() {
+        assert_eq!(trim_blank_lines("\n \n  one\ntwo\n\n"), "  one\ntwo");
+        assert_eq!(trim_blank_lines("one"), "one");
+        assert_eq!(trim_blank_lines(" \n\n"), "");
+        assert_eq!(trim_blank_lines(""), "");
+    }
+
+    #[test]
+    fn last_lines_keeps_the_end_of_the_text() {
+        let text = "one\ntwo\nthree";
+        assert_eq!(last_lines(text, 0), "");
+        assert_eq!(last_lines(text, 1), "three");
+        assert_eq!(last_lines(text, 2), "two\nthree");
+        assert_eq!(last_lines(text, 3), text);
+        assert_eq!(last_lines(text, 9), text);
     }
 }

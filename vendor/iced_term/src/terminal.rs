@@ -12,12 +12,17 @@ use iced::Subscription;
 use std::hash::{Hash, Hasher};
 use std::io::Result;
 use std::sync::Arc;
-use tokio::sync::mpsc::{self, Receiver};
+use tokio::sync::mpsc::{self, UnboundedReceiver};
 use tokio::sync::Mutex;
+
+use alacritty_terminal::term::TermMode;
 
 #[derive(Debug, Clone)]
 pub enum Event {
     BackendCall(u64, backend::Command),
+    /// The user pressed the right mouse button on the terminal with this
+    /// id, at this point of the window. The application decides what to do.
+    ContextMenu(u64, iced::Point),
 }
 
 #[derive(Debug, Clone)]
@@ -36,12 +41,14 @@ pub struct Terminal {
     pub(crate) cache: Cache,
     pub(crate) bindings: BindingsLayout,
     pub(crate) backend: backend::Backend,
-    backend_event_rx: Arc<Mutex<Receiver<AlacrittyEvent>>>,
+    backend_event_rx: Arc<Mutex<UnboundedReceiver<AlacrittyEvent>>>,
 }
 
 impl Terminal {
     pub fn new(id: u64, settings: Settings) -> Result<Self> {
-        let (backend_event_tx, backend_event_rx) = mpsc::channel(100);
+        // Unbounded: the PTY thread must never wait for the UI thread.
+        // Redraw requests are merged, so the queue stays short.
+        let (backend_event_tx, backend_event_rx) = mpsc::unbounded_channel();
         let theme = Theme::new(settings.theme);
         let font = TermFont::new(settings.font);
 
@@ -65,6 +72,38 @@ impl Terminal {
         &self.widget_id
     }
 
+    /// The text of the terminal: scrollback and screen. `max_lines` keeps
+    /// only the last lines.
+    pub fn text(&self, max_lines: Option<usize>) -> String {
+        self.backend.text(max_lines)
+    }
+
+    /// The selected text. It is empty when nothing is selected.
+    pub fn selection(&self) -> String {
+        self.backend.selectable_content()
+    }
+
+    /// Gives `text` to the program the way a paste from the clipboard does.
+    pub fn paste(&mut self, text: &str) {
+        let bracketed = self
+            .backend
+            .renderable_content()
+            .terminal_mode
+            .contains(TermMode::BRACKETED_PASTE);
+        let bytes = crate::view::paste_bytes(text, bracketed);
+
+        self.handle(Command::ProxyToBackend(backend::Command::Write(bytes)));
+    }
+
+    /// Sets the size of the area the terminal is drawn in. The view does
+    /// this for a visible terminal. Use it for a terminal that is not shown.
+    pub fn resize(&mut self, layout: iced::Size<f32>) {
+        self.handle(Command::ProxyToBackend(backend::Command::Resize(
+            Some(layout),
+            Some(self.font.measure),
+        )));
+    }
+
     pub fn subscription(&self) -> Subscription<Event> {
         let data = TerminalSubscriptionData {
             id: self.id,
@@ -83,6 +122,10 @@ impl Terminal {
             },
             Command::ChangeFont(font_settings) => {
                 self.font = TermFont::new(font_settings);
+                self.backend.handle(backend::Command::Resize(
+                    None,
+                    Some(self.font.measure),
+                ));
             },
             Command::AddBindings(bindings) => {
                 self.bindings.add_bindings(bindings);
@@ -92,31 +135,16 @@ impl Terminal {
             },
         };
 
-        self.sync_and_redraw();
-        action
-    }
-
-    fn sync_and_redraw(&mut self) {
-        self.sync_font();
         self.backend.sync();
-        self.redraw();
-    }
-
-    fn sync_font(&mut self) {
-        self.font.sync();
-        self.backend
-            .handle(backend::Command::Resize(None, Some(self.font.measure)));
-    }
-
-    fn redraw(&mut self) {
         self.cache.clear();
+        action
     }
 }
 
 #[derive(Clone)]
 struct TerminalSubscriptionData {
     id: u64,
-    event_receiver: Arc<Mutex<Receiver<AlacrittyEvent>>>,
+    event_receiver: Arc<Mutex<UnboundedReceiver<AlacrittyEvent>>>,
 }
 
 impl Hash for TerminalSubscriptionData {
@@ -131,27 +159,14 @@ fn terminal_subscription_stream(
     let id = data.id;
     let event_receiver = data.event_receiver.clone();
     iced::stream::channel(1000, async move |mut output| {
-        let mut shutdown = false;
-        loop {
-            let mut event_receiver = event_receiver.lock().await;
-            match event_receiver.recv().await {
-                Some(event) => {
-                    if let AlacrittyEvent::Exit = event {
-                        shutdown = true
-                    };
+        let mut event_receiver = event_receiver.lock().await;
 
-                    output
-                        .send(Event::BackendCall(id, backend::Command::ProcessAlacrittyEvent(event)))
-                        .await
-                        .unwrap_or_else(|_| {
-                            panic!("iced_term stream {}: sending BackendEventReceived event is failed", id)
-                        });
-                },
-                None => {
-                    if !shutdown {
-                        panic!("iced_term stream {}: terminal event channel closed unexpected", id);
-                    }
-                },
+        // The stream ends when the terminal is gone (channel closed) or the
+        // application stopped listening (send failed).
+        while let Some(event) = event_receiver.recv().await {
+            let command = backend::Command::ProcessAlacrittyEvent(event);
+            if output.send(Event::BackendCall(id, command)).await.is_err() {
+                break;
             }
         }
     })

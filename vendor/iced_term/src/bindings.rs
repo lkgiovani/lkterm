@@ -11,7 +11,10 @@ pub enum BindingAction {
     Char(char),
     Esc(String),
     LinkOpen,
+    /// No binding. A character key then types its text.
     Ignore,
+    /// The application uses this key. Nothing goes to the program.
+    Reserved,
 }
 
 #[derive(Clone, Hash, Debug, PartialEq, Eq)]
@@ -360,6 +363,43 @@ mod tests {
         keyboard::{key::Named, Modifiers},
         mouse::Button,
     };
+
+    /// An application takes a key from the terminal with an `Ignore`
+    /// binding. The default layout sends a control character for these keys.
+    #[test]
+    fn ignore_binding_takes_a_key_from_the_terminal() {
+        let modifiers = Modifiers::SHIFT | Modifiers::CTRL;
+        let mode = TermMode::empty();
+        let letter = || InputKind::Char("w".to_string());
+        let arrow = || InputKind::KeyCode(Named::ArrowUp);
+
+        let mut layout = BindingsLayout::default();
+        assert_eq!(
+            layout.get_action(letter(), modifiers, mode),
+            BindingAction::Char('\x17')
+        );
+        assert_ne!(
+            layout.get_action(arrow(), modifiers, mode),
+            BindingAction::Ignore
+        );
+
+        let length = layout.layout.len();
+        layout.add_bindings(generate_bindings!(
+            KeyboardBinding;
+            "w",     Modifiers::SHIFT | Modifiers::CTRL; BindingAction::Ignore;
+            ArrowUp, Modifiers::SHIFT | Modifiers::CTRL; BindingAction::Ignore;
+        ));
+
+        assert_eq!(layout.layout.len(), length);
+        assert_eq!(
+            layout.get_action(letter(), modifiers, mode),
+            BindingAction::Ignore
+        );
+        assert_eq!(
+            layout.get_action(arrow(), modifiers, mode),
+            BindingAction::Ignore
+        );
+    }
 
     #[test]
     fn add_new_custom_keyboard_binding() {
