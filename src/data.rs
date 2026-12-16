@@ -1,0 +1,6 @@
+//! Plain data and rules. Nothing here draws.
+
+pub mod launch;
+pub mod prefs;
+pub mod profile;
+pub mod tree;
