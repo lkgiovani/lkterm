@@ -1,0 +1,266 @@
+# lkterm
+
+Emulador de terminal pessoal para Windows, escrito em Rust.
+
+Fiz este terminal para o meu gosto e para o meu jeito de trabalhar. O tema, a fonte, os atalhos
+e as abas em árvore são escolhas minhas. Ele não tenta atender todo mundo.
+
+Qualquer pessoa pode copiar, mudar e usar este código como quiser. A licença é MIT.
+
+- Interface: [iced](https://github.com/iced-rs/iced), sem webview.
+- Emulação de terminal e PTY (ConPTY): [alacritty_terminal](https://github.com/alacritty/alacritty).
+- Widget de terminal: fork local do `iced_term` em `vendor/iced_term`. Veja o README de lá.
+- Perfis: PowerShell e cada distribuição Linux do WSL, por exemplo Ubuntu.
+- Perfil padrão: PowerShell 7 (`pwsh.exe`). Sem ele, Windows PowerShell.
+- Tema: cores do tema "Midnight Purple 2077" do VS Code.
+- Fonte: FiraCode Nerd Font, com ligaduras. A fonte precisa estar instalada no Windows.
+- Abas em árvore: uma aba pode abrir abas filhas, e as filhas também.
+- Comando `lk`: um programa dentro de uma aba cria, lê e controla outras abas.
+
+## Uso
+
+```
+lkterm                      # abre o perfil padrão
+lkterm -e <programa> [args] # abre outro programa
+```
+
+O renderizador padrão é por software (`tiny-skia`), que usa menos memória.
+Defina `ICED_BACKEND=wgpu` para usar a GPU.
+
+## Abas em árvore
+
+A barra à esquerda mostra a árvore. Cada linha tem o estado, o número e o título da aba.
+
+| Marca | Significado |
+| --- | --- |
+| `●` roxo | A aba na tela, ou uma aba parada que você já viu. |
+| `●` verde | A aba imprimiu algo que você ainda não viu. |
+| `✓` cinza | O programa terminou com código 0. |
+| `✗` vermelho | O programa terminou com outro código. |
+
+| Atalho | Ação |
+| --- | --- |
+| `Ctrl+Shift+T` | Nova aba no nível de cima, com o perfil padrão. |
+| `Ctrl+Shift+1` a `Ctrl+Shift+9` | Nova aba no nível de cima, com o perfil desse número. |
+| `Ctrl+Shift+N` | Nova aba filha da aba atual, com o mesmo perfil dela. |
+| `Ctrl+Shift+W` | Fecha a aba atual e todas as filhas. |
+| `Ctrl+Shift+↑` / `Ctrl+Shift+↓` | Aba anterior / próxima, na ordem da árvore. |
+
+O botão `×` no topo da barra fecha a aba atual e as filhas.
+A janela continua aberta quando a última aba fecha. Ela mostra um botão para cada perfil.
+Os atalhos, a barra e o `lk` continuam funcionando. Feche a janela pelo `×` dela.
+
+## Tamanho
+
+| Ação | Como |
+| --- | --- |
+| Aumentar tudo | `Ctrl` `+` ou `Ctrl` `=` |
+| Diminuir tudo | `Ctrl` `-` |
+| Tamanho normal | `Ctrl` `0` |
+| Largura da barra | Arraste a linha entre a barra e o terminal. |
+| Largura normal da barra | Duplo clique nessa linha. |
+
+O zoom muda o texto do terminal e a barra lateral juntos. Ele vai de 50% a 300%.
+A barra vai de 120 a 600 de largura.
+
+Durante o arraste só a barra se mexe. O terminal muda de largura uma vez, quando você solta.
+Assim o programa da aba recebe um tamanho novo, e não um para cada passo do mouse.
+
+O lkterm guarda o zoom e a largura em `%APPDATA%\lkterm\prefs.json`
+(`~/.config/lkterm/prefs.json` no Linux) e usa os mesmos valores na próxima abertura.
+
+## Copiar e colar
+
+| Tecla | Ação |
+| --- | --- |
+| `Ctrl+Shift+C` | Copia a seleção. |
+| `Ctrl+Shift+V` | Cola o texto da área de transferência. |
+| `Ctrl+V` | Vai para o programa da aba. O PowerShell cola com ela. |
+| `Alt+V` | Vai para o programa da aba. O Claude Code cola uma imagem com ela. |
+
+Para mostrar um print ao Claude Code: copie a imagem (`Win+Shift+S`) e aperte `Alt+V` no Claude.
+O próprio Claude Code lê a imagem da área de transferência. O lkterm só entrega a tecla.
+
+## Menu do botão direito
+
+O menu muda com o lugar do clique.
+
+No terminal:
+
+| Item | Ação |
+| --- | --- |
+| Copiar | Copia a seleção. Fica cinza quando não há seleção. |
+| Colar | Cola o texto da área de transferência. |
+| Fechar aba | Fecha a aba atual e todas as filhas. |
+
+Em uma aba da barra:
+
+| Item | Ação |
+| --- | --- |
+| Nova aba `<perfil>` | Nova aba no nível de cima. Há um item para cada perfil. |
+| Nova filha `<perfil>` | Nova aba filha da aba clicada. Há um item para cada perfil. |
+| Fechar aba | Fecha a aba clicada e todas as filhas. |
+
+A aba clicada não precisa ser a aba atual. Ela fica destacada enquanto o menu está aberto.
+
+No espaço livre da barra, o menu só tem os itens Nova aba `<perfil>`.
+
+`Esc` ou um clique fora fecha o menu. Com o menu aberto, as teclas não vão para o programa.
+O item Colar cola texto. Para uma imagem no Claude Code, use `Alt+V`.
+
+## Perfis
+
+Um perfil é um tipo de shell. A parte de baixo da barra lista os perfis, com o número de cada um:
+
+- `PowerShell`, sempre o primeiro. É o perfil padrão.
+- Uma linha para cada distribuição do WSL, com a distribuição padrão primeiro.
+  As distribuições internas do Docker Desktop e do Rancher Desktop não aparecem.
+
+Em cada linha, `+` abre uma aba no nível de cima e `↳` abre uma filha da aba atual.
+
+A lista vem do registro do Windows (`HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss`),
+lida quando o lkterm abre. Uma aba de WSL roda `wsl.exe -d <distribuição> --cd ~`.
+
+Uma aba aberta pela janela some quando o shell termina.
+Uma aba aberta pelo `lk` fica na árvore depois que o programa termina, para o resultado poder ser lido.
+Uma aba com filhas também fica. Feche com `lk close` ou `Ctrl+Shift+W`.
+
+## Comando `lk`
+
+O `lk` controla a árvore de dentro de uma aba. Ele fica na mesma pasta do `lkterm`,
+e o lkterm coloca essa pasta no `PATH` de cada aba.
+
+```
+lk spawn [--title T] [--profile P] [--cwd DIR] [--parent ID | --root] [--focus] [-- programa args]
+lk profiles
+lk list [--json]
+lk read ID [--lines N | --all]
+lk send ID [--enter] texto
+lk wait ID [--idle SEGUNDOS] [--timeout SEGUNDOS]
+lk close ID
+lk focus ID
+lk title TITULO [--id ID]
+lk id
+```
+
+- `spawn` cria uma filha da aba onde ele roda e imprime o número da aba nova.
+  A aba nova abre em segundo plano. Ela usa o perfil da aba mãe, ou o de `--profile`.
+  Sem programa, ela abre o shell do perfil.
+- `profiles` lista os nomes dos perfis.
+- `read` imprime o texto da aba: as últimas 100 linhas, ou tudo com `--all`.
+- `send` digita o texto na aba. `--enter` aperta Enter no fim.
+- `wait` espera o programa da aba terminar. Com `--idle`, ele também para quando a aba
+  fica esse tempo sem imprimir. Com `--timeout`, ele desiste e sai com código 124.
+- `close` fecha a aba e todas as filhas.
+
+Exemplo, um pai que roda duas tarefas e lê o resultado:
+
+```
+a=$(lk spawn --title testes -- cargo test)
+b=$(lk spawn --title lint -- cargo clippy)
+lk wait $a; lk wait $b
+lk list
+lk read $a --lines 40
+lk close $a; lk close $b
+```
+
+Dentro do WSL, chame `lk.exe`. As variáveis da aba passam para o WSL pelo `WSLENV`.
+
+Em uma aba de WSL, a filha roda na mesma distribuição e na mesma pasta:
+
+```
+cd ~/projeto
+lk.exe spawn --title testes -- make test     # roda no Ubuntu, em ~/projeto
+```
+
+De uma aba do PowerShell, escolha o perfil:
+
+```
+lk spawn --profile Ubuntu -- uname -sr
+```
+
+O programa de uma aba de WSL recebe os argumentos exatos, sem passar por um shell.
+Por isso ele não lê o `.zshrc` nem o `.bashrc`. O `PATH` é o básico do sistema:
+um programa de `~/.local/bin`, por exemplo, precisa do caminho completo.
+
+Como funciona: a janela escuta em um canal local (named pipe no Windows) com o nome
+`lkterm-<pid>`. Cada aba recebe `LKTERM_SOCKET` (o nome do canal) e `LKTERM_ID` (o número
+da aba). Cada pedido é uma linha de JSON, e a resposta também. O protocolo está em `crates/lkterm_ipc`.
+
+## Desenvolvimento
+
+O código fica no WSL. O build para Windows também roda no WSL, e o `.exe` abre no Windows.
+
+Requisitos, uma vez:
+
+1. Rust com o alvo Windows: `rustup target add x86_64-pc-windows-gnullvm`
+2. [llvm-mingw](https://github.com/mstorsjo/llvm-mingw/releases) (variante `ucrt-ubuntu-x86_64`)
+   extraído em `~/.local/opt/llvm-mingw`. Outro caminho: defina `LLVM_MINGW`.
+
+Comandos:
+
+```
+scripts/win.sh                      # compila em debug e abre no Windows
+scripts/win.sh --release            # compila otimizado e abre
+scripts/win.sh --release --detach   # abre e devolve o terminal
+scripts/win.sh --no-run             # só compila
+scripts/win.sh -- -e cmd.exe        # passa argumentos para o lkterm
+cargo test --workspace              # testes
+```
+
+O script copia `lkterm-dev.exe` e `lk.exe` para `%LOCALAPPDATA%\lkterm-dev\` antes de abrir.
+Ele não fecha uma janela do lkterm que já está aberta. Essa janela continua na versão antiga,
+e o arquivo antigo (`lkterm-dev.old-<número>.exe`) some em uma instalação depois que ela fechar.
+
+O build Linux (`cargo run`) também abre a janela, pelo WSLg. Ele serve para testar a lógica
+das abas sem abrir nada no Windows.
+
+Estrutura:
+
+```
+Cargo.toml            workspace, versões em comum e o pacote da janela
+src/                  a janela (binário lkterm)
+  main.rs             ponto de entrada
+  app.rs              estado, mensagens e o que a janela mostra
+  app/tab.rs          uma aba: terminal, título, estado do programa
+  app/tabs.rs         abrir, selecionar e fechar abas
+  app/shortcut.rs     atalhos de teclado
+  app/remote.rs       pedidos do comando lk
+  data/               dados e regras, sem desenho
+    tree.rs           a árvore de abas
+    profile.rs        perfis e distribuições do WSL
+    launch.rs         programa e ambiente de cada aba
+    prefs.rs          zoom e largura da barra, salvos em arquivo
+  view/               partes da tela
+    sidebar.rs        a barra com a árvore
+    menu.rs           menu do botão direito
+    welcome.rs        tela sem abas
+  widget/             widgets que o iced não tem
+    context_area.rs   área que informa onde o botão direito foi apertado
+  theme.rs            cores e fonte
+crates/               pacotes próprios; a pasta tem o nome do pacote
+  lk/                 o comando lk
+  lkterm_ipc/         protocolo, cliente e servidor do canal local
+vendor/               código de terceiros com mudanças
+  iced_term/          fork do widget de terminal
+  iced_tiny_skia/     renderizador do iced com uma correção
+scripts/win.sh        build e instalação para Windows
+```
+
+A organização segue projetos conhecidos em Rust:
+
+- Raiz com o binário e pacotes irmãos, e `src/` dividido em estado, dados, telas e widgets:
+  [halloy](https://github.com/squidowl/halloy), um app feito com iced.
+- Pasta `crates/` com o nome do pacote igual ao nome da pasta, e versões em comum no
+  `Cargo.toml` da raiz: [zed](https://github.com/zed-industries/zed).
+- Código de terceiros separado do código próprio: [wezterm](https://github.com/wezterm/wezterm)
+  usa `deps/` para isso.
+
+`vendor/iced_tiny_skia` é uma cópia do renderizador do iced, com uma correção: desenhar texto
+com a tela cheia era lento. Veja o README de lá. Ela não faz parte do workspace.
+
+## Licença
+
+MIT. Veja o arquivo `LICENSE`. Pode copiar à vontade.
+
+O código em `vendor/` vem de outros projetos. Cada pasta de lá tem a licença do projeto de origem.
