@@ -17,6 +17,26 @@ Qualquer pessoa pode copiar, mudar e usar este código como quiser. A licença �
 - Abas em árvore: uma aba pode abrir abas filhas, e as filhas também.
 - Comando `lk`: um programa dentro de uma aba cria, lê e controla outras abas.
 
+## Instalar
+
+1. Abra a [página de releases](https://github.com/lkgiovani/lkterm/releases/latest).
+2. Baixe `lkterm-<versão>-setup.exe` e execute.
+
+O instalador não pede administrador. Ele instala só para o seu usuário, em
+`%LOCALAPPDATA%\Programs\lkterm`, e cria um atalho no menu Iniciar.
+
+O programa não tem assinatura digital. Se o Windows mostrar um aviso, escolha "Mais informações"
+e depois "Executar assim mesmo".
+
+Requisitos:
+
+- Windows 10 versão 1809 ou mais novo, de 64 bits.
+- A fonte [FiraCode Nerd Font](https://www.nerdfonts.com/font-downloads) instalada. O lkterm
+  foi feito para ela.
+
+A mesma página tem um arquivo `.zip` com os programas, sem instalador. Extraia e abra
+`lkterm.exe`. Essa cópia não se atualiza sozinha.
+
 ## Uso
 
 ```
@@ -107,6 +127,24 @@ No espaço livre da barra, o menu só tem os itens Nova aba `<perfil>`.
 
 `Esc` ou um clique fora fecha o menu. Com o menu aberto, as teclas não vão para o programa.
 O item Colar cola texto. Para uma imagem no Claude Code, use `Alt+V`.
+
+## Configurações
+
+`Ctrl+,` ou a linha "configurações" no fim da barra abre a página. `Esc` volta para a aba.
+
+**Atualização.** "Procurar atualização" pergunta ao GitHub qual é a versão mais nova. Se houver
+uma, "Atualizar" baixa o instalador, confere o SHA-256 dele e instala sem perguntas. A procura
+só acontece quando você pede.
+
+A atualização não fecha as janelas abertas. Elas continuam na versão antiga até você fechar.
+Uma janela nova já abre na versão nova.
+
+**Desinstalar.** "Desinstalar" remove o programa, o atalho e as preferências. A janela fecha, e
+o desinstalador espera você fechar as outras janelas do lkterm. O lkterm também aparece em
+"Aplicativos instalados" do Windows, e sai por lá do mesmo jeito.
+
+Uma cópia que veio do `.zip` não tem instalador. Nela a página mostra a versão nova e abre a
+página de download.
 
 ## Perfis
 
@@ -215,6 +253,24 @@ e o arquivo antigo (`lkterm-dev.old-<número>.exe`) some em uma instalação dep
 O build Linux (`cargo run`) também abre a janela, pelo WSLg. Ele serve para testar a lógica
 das abas sem abrir nada no Windows.
 
+### Publicar uma versão
+
+```
+scripts/release.sh 0.2.0        # grava a versão, faz o commit e a tag
+git push origin main v0.2.0     # o GitHub compila e publica
+```
+
+A tag inicia o workflow `release`. Ele compila para Windows, monta o instalador e o `.zip`,
+testa o instalador e cria a release com os arquivos e as somas SHA-256. A tag precisa ser igual
+à versão do `Cargo.toml`. O script cuida disso.
+
+Cada push também roda o workflow `ci`: formato, lints, testes e o mesmo build com instalador.
+O teste do instalador (`installer/test.ps1`) instala, atualiza com uma janela aberta e
+desinstala na máquina do GitHub.
+
+O instalador usa o [Inno Setup](https://jrsoftware.org/isinfo.php). Para montar à mão no
+Windows: `iscc /DAppVersion=0.2.0 installer\lkterm.iss`.
+
 Estrutura:
 
 ```
@@ -226,15 +282,19 @@ src/                  a janela (binário lkterm)
   app/tabs.rs         abrir, selecionar e fechar abas
   app/shortcut.rs     atalhos de teclado
   app/remote.rs       pedidos do comando lk
+  app/settings.rs     página de configurações: atualizar e desinstalar
   data/               dados e regras, sem desenho
     tree.rs           a árvore de abas
     profile.rs        perfis e distribuições do WSL
     launch.rs         programa e ambiente de cada aba
     prefs.rs          zoom e largura da barra, salvos em arquivo
+    update.rs         procura, baixa e instala uma versão nova
+    install.rs        como esta cópia foi instalada, e o desinstalador
   view/               partes da tela
     sidebar.rs        a barra com a árvore
     menu.rs           menu do botão direito
     welcome.rs        tela sem abas
+    settings.rs       página de configurações
   widget/             widgets que o iced não tem
     context_area.rs   área que informa onde o botão direito foi apertado
   theme.rs            cores e fonte
@@ -244,7 +304,10 @@ crates/               pacotes próprios; a pasta tem o nome do pacote
 vendor/               código de terceiros com mudanças
   iced_term/          fork do widget de terminal
   iced_tiny_skia/     renderizador do iced com uma correção
-scripts/win.sh        build e instalação para Windows
+installer/            instalador para Windows (Inno Setup) e o teste dele
+scripts/win.sh        build e instalação para desenvolvimento
+scripts/release.sh    prepara uma versão
+.github/workflows/    ci, package (build e instalador) e release
 ```
 
 A organização segue projetos conhecidos em Rust:
