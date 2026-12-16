@@ -1,0 +1,403 @@
+//! The application: its state, its messages, and what the window shows.
+//!
+//! The parts with one job each are in the modules below.
+
+mod remote;
+mod shortcut;
+mod tab;
+mod tabs;
+
+use std::collections::HashMap;
+
+use iced::keyboard::{self, Key, key::Named};
+use iced::theme::Palette;
+use iced::widget::{container, keyed_column, stack};
+use iced::{
+    Element, Length, Point, Size, Subscription, Task, Theme, event, mouse, padding, window,
+};
+use iced_term::TerminalView;
+use lkterm_ipc::NodeState;
+
+use crate::data::launch::Launch;
+use crate::data::prefs::{self, Prefs, SIDEBAR_DEFAULT, Zoom};
+use crate::data::profile::{self, Profile};
+use crate::data::tree::{NodeId, Tree};
+use crate::theme::ui;
+use crate::view::menu::{self, Menu, Target};
+use crate::view::sidebar::{self, Entry};
+use crate::view::welcome;
+use remote::Call;
+use tab::Tab;
+
+pub const APP_NAME: &str = "lkterm";
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    Terminal(iced_term::Event),
+    /// A request from the `lk` command.
+    Ipc(Call),
+    Select(NodeId),
+    SelectNext,
+    SelectPrevious,
+    /// Open the shell of a profile in a new tab.
+    New {
+        /// Position in the profile list. `None`: the default profile for a
+        /// top-level tab, the profile of the parent for a child.
+        profile: Option<usize>,
+        /// Open the tab below the tab on screen.
+        child: bool,
+    },
+    /// Open the shell of a profile in a new tab below `parent`.
+    NewChild {
+        parent: NodeId,
+        profile: usize,
+    },
+    /// Close the tab on screen and all tabs below it.
+    CloseActive,
+    /// Close this tab and all tabs below it.
+    Close(NodeId),
+    /// The user pressed the right mouse button on the tab tree: on a tab,
+    /// or beside the tabs.
+    TreeMenu {
+        tab: Option<NodeId>,
+        position: Point,
+    },
+    /// The user pressed the edge between the tab tree and the terminal.
+    SidebarResizeStart,
+    /// The cursor is at this horizontal position while the edge is held.
+    SidebarResize(f32),
+    SidebarResizeEnd,
+    /// Give the tab tree its normal width again.
+    SidebarResizeReset,
+    Zoom(Zoom),
+    /// Close the menu of the right mouse button.
+    MenuClose,
+    /// Copy the selected text of the tab on screen.
+    Copy,
+    /// Paste the text of the clipboard into the tab on screen.
+    Paste,
+    /// The clipboard gave its text. `None`: it has no text.
+    Pasted(Option<String>),
+}
+
+pub struct App {
+    tree: Tree,
+    tabs: HashMap<NodeId, Tab>,
+    /// The tab on screen. It is `None` only while the window closes.
+    active: Option<NodeId>,
+    /// Size of the terminal area, for tabs that open in the background.
+    layout: Option<Size>,
+    /// The kinds of shell a tab can start. The first one is the default.
+    profiles: Vec<Profile>,
+    /// Width of the tab tree and zoom. They are kept between runs.
+    prefs: Prefs,
+    /// The width the tab tree shows while the user drags its edge. The
+    /// terminal keeps its size until the user lets go.
+    sidebar_drag: Option<f32>,
+    /// The menu of the right mouse button, while it is open.
+    menu: Option<Menu>,
+}
+
+impl App {
+    pub fn new() -> (Self, Task<Message>) {
+        let mut app = Self {
+            tree: Tree::default(),
+            tabs: HashMap::new(),
+            active: None,
+            layout: None,
+            profiles: profile::detect(),
+            prefs: Prefs::load(),
+            sidebar_drag: None,
+            menu: None,
+        };
+        let launch = Launch::from_args().unwrap_or_else(|| app.profiles[0].launch(&[], None));
+        let first = app
+            .open(None, 0, launch, None, false)
+            .unwrap_or_else(|error| panic!("{error}"));
+        let focus = app.select(first);
+
+        (app, focus)
+    }
+
+    pub fn title(&self) -> String {
+        match self.active.and_then(|id| self.tabs.get(&id)) {
+            Some(tab) => format!("{} — {APP_NAME}", tab.title()),
+            None => APP_NAME.to_string(),
+        }
+    }
+
+    /// The zoom: it scales the terminal text and the tab tree together.
+    pub fn scale_factor(&self) -> f32 {
+        self.prefs.zoom
+    }
+
+    pub fn theme(&self) -> Theme {
+        Theme::custom(
+            "Midnight Purple 2077".to_string(),
+            Palette {
+                background: ui::BACKGROUND,
+                text: ui::TEXT,
+                primary: ui::PURPLE,
+                success: ui::GREEN,
+                warning: ui::ACCENT,
+                danger: ui::RED,
+            },
+        )
+    }
+
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        // Each action of the user closes the menu. The output of a program
+        // and a request of `lk` are not actions of the user.
+        let keeps_menu = matches!(
+            message,
+            Message::Terminal(_) | Message::Ipc(_) | Message::Pasted(_)
+        );
+        if !keeps_menu {
+            self.menu = None;
+        }
+
+        match message {
+            Message::Terminal(iced_term::Event::BackendCall(id, command)) => {
+                self.on_terminal(id, command)
+            }
+            Message::Terminal(iced_term::Event::ContextMenu(id, position)) => {
+                self.open_menu(id, position);
+                Task::none()
+            }
+            Message::Ipc(call) => {
+                let (response, task) = self.answer(call.request);
+                // The command may be gone already. Then nobody needs the answer.
+                let _ = call.reply.send(response);
+                task
+            }
+            Message::Select(id) => self.select(id),
+            Message::SelectNext => self.step(1),
+            Message::SelectPrevious => self.step(-1),
+            Message::New { profile, child } => {
+                let parent = if child { self.active } else { None };
+                self.open_shell(profile, parent)
+            }
+            Message::NewChild { parent, profile } => self.open_shell(Some(profile), Some(parent)),
+            Message::Close(id) => self.close(id),
+            Message::TreeMenu { tab, position } => {
+                self.open_tree_menu(tab, position);
+                Task::none()
+            }
+            Message::CloseActive => match self.active {
+                Some(id) => self.close(id),
+                None => Task::none(),
+            },
+            Message::SidebarResizeStart => {
+                self.sidebar_drag = Some(self.prefs.sidebar_width);
+                Task::none()
+            }
+            Message::SidebarResize(cursor) => {
+                if let Some(width) = &mut self.sidebar_drag {
+                    // The cursor holds the middle of the edge.
+                    *width = prefs::sidebar_width((cursor - sidebar::EDGE / 2.0).round());
+                }
+                Task::none()
+            }
+            Message::SidebarResizeEnd => {
+                // Only now the terminal gets its new width, in one step.
+                if let Some(width) = self.sidebar_drag.take()
+                    && width != self.prefs.sidebar_width
+                {
+                    self.prefs.set_sidebar_width(width);
+                    self.prefs.save();
+                }
+                Task::none()
+            }
+            Message::SidebarResizeReset => {
+                self.sidebar_drag = None;
+                self.prefs.set_sidebar_width(SIDEBAR_DEFAULT);
+                self.prefs.save();
+                Task::none()
+            }
+            Message::Zoom(zoom) => {
+                self.prefs.zoom(zoom);
+                self.prefs.save();
+                Task::none()
+            }
+            Message::MenuClose => Task::none(),
+            Message::Copy => self.copy(),
+            Message::Paste => iced::clipboard::read().map(Message::Pasted),
+            Message::Pasted(text) => {
+                self.paste(text);
+                Task::none()
+            }
+        }
+    }
+
+    pub fn view(&self) -> Element<'_, Message> {
+        let menu_tab = match self.menu {
+            Some(Menu {
+                target: Target::Tab { id, .. },
+                ..
+            }) => Some(id),
+            _ => None,
+        };
+        let entries = self
+            .tree
+            .flatten()
+            .into_iter()
+            .filter_map(|(id, depth)| {
+                let tab = self.tabs.get(&id)?;
+                Some(Entry {
+                    id,
+                    depth,
+                    title: tab.title().to_string(),
+                    marker: tab.marker(),
+                    active: self.active == Some(id),
+                    targeted: menu_tab == Some(id),
+                })
+            })
+            .collect();
+
+        // The edge of the tree and the menu own the mouse and the keys
+        // while they are in use.
+        let inert = self.sidebar_drag.is_some() || self.menu.is_some();
+        let terminal: Element<'_, Message> =
+            match self.active.and_then(|id| Some((id, self.tabs.get(&id)?))) {
+                // The key gives each tab its own widget state. Without it, a
+                // tab that comes on screen keeps the size of the previous one.
+                Some((id, tab)) => {
+                    let view = if inert {
+                        TerminalView::show_inert(&tab.term)
+                    } else {
+                        TerminalView::show(&tab.term)
+                    };
+                    keyed_column([(id, view.map(Message::Terminal))])
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .into()
+                }
+                None => welcome::view(&self.profiles),
+            };
+
+        // The tree is a layer over the terminal, not a column beside it.
+        // A drag of its edge then moves only the tree. The terminal gets its
+        // new width one time, when the user lets go. A new width for each
+        // step of the mouse draws the full terminal each time: that is slow.
+        let width = self.prefs.sidebar_width;
+        let terminal = container(terminal).padding(padding::left(width + sidebar::EDGE));
+        let sidebar = sidebar::view(
+            entries,
+            &self.profiles,
+            self.sidebar_drag.unwrap_or(width),
+            self.sidebar_drag.is_some(),
+        );
+
+        let mut layers = stack![terminal, sidebar];
+        if let Some(menu) = &self.menu {
+            layers = layers.push(menu::view(menu, &self.profiles));
+        }
+
+        layers.into()
+    }
+
+    pub fn subscription(&self) -> Subscription<Message> {
+        let terminals = self
+            .tabs
+            .values()
+            .map(|tab| tab.term.subscription().map(Message::Terminal));
+
+        let mut events = vec![
+            Subscription::run(remote::calls).map(Message::Ipc),
+            event::listen_with(shortcut::shortcut),
+        ];
+        // The cursor leaves the thin edge during a drag. Follow it over the
+        // whole window, and only for as long as the drag lasts.
+        if self.sidebar_drag.is_some() {
+            events.push(event::listen_with(edge_drag));
+        }
+        if self.menu.is_some() {
+            events.push(event::listen_with(menu_events));
+        }
+
+        Subscription::batch(terminals.chain(events))
+    }
+
+    /// The user pressed the right mouse button on the terminal of a tab.
+    fn open_menu(&mut self, id: NodeId, position: Point) {
+        let Some(tab) = self.tabs.get(&id) else {
+            return;
+        };
+        if self.active != Some(id) {
+            return;
+        }
+
+        self.menu = Some(Menu {
+            position,
+            target: Target::Terminal {
+                can_copy: !tab.term.selection().is_empty(),
+                has_children: self.tree.has_children(id),
+            },
+        });
+    }
+
+    /// The user pressed the right mouse button on the tab tree.
+    fn open_tree_menu(&mut self, tab: Option<NodeId>, position: Point) {
+        let target = match tab {
+            Some(id) if self.tabs.contains_key(&id) => Target::Tab {
+                id,
+                active: self.active == Some(id),
+                has_children: self.tree.has_children(id),
+            },
+            _ => Target::Tree,
+        };
+
+        self.menu = Some(Menu { position, target });
+    }
+
+    fn copy(&self) -> Task<Message> {
+        let selection = self
+            .active
+            .and_then(|id| self.tabs.get(&id))
+            .map(|tab| tab.term.selection())
+            .unwrap_or_default();
+
+        if selection.is_empty() {
+            Task::none()
+        } else {
+            iced::clipboard::write(selection)
+        }
+    }
+
+    fn paste(&mut self, text: Option<String>) {
+        let tab = self.active.and_then(|id| self.tabs.get_mut(&id));
+
+        if let (Some(tab), Some(text)) = (tab, text)
+            && !text.is_empty()
+            && tab.state == NodeState::Running
+        {
+            tab.term.paste(&text);
+        }
+    }
+}
+
+/// What closes the menu from outside of it: the Escape key, and a change
+/// to another window.
+fn menu_events(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
+    match event {
+        iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: Key::Named(Named::Escape),
+            ..
+        })
+        | iced::Event::Window(window::Event::Unfocused) => Some(Message::MenuClose),
+        _ => None,
+    }
+}
+
+/// Follows the mouse while the user holds the edge of the tab tree.
+fn edge_drag(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
+    match event {
+        iced::Event::Mouse(mouse::Event::CursorMoved { position }) => {
+            Some(Message::SidebarResize(position.x))
+        }
+        iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+            Some(Message::SidebarResizeEnd)
+        }
+        _ => None,
+    }
+}

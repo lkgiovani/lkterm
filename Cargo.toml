@@ -16,6 +16,25 @@ lkterm_ipc = { path = "crates/lkterm_ipc" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+[package]
+name = "lkterm"
+description = "A terminal for Windows with tabs in a tree."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+iced = { version = "0.14", features = ["advanced"] }
+iced_term = { path = "vendor/iced_term" }
+lkterm_ipc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { version = "1", features = ["sync"] }
+
+[target."cfg(windows)".dependencies]
+winreg = "0.56.0"
+
 # The software renderer of iced, with a fix for slow text in a canvas.
 # See vendor/iced_tiny_skia/README.md.
 [patch.crates-io]

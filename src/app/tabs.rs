@@ -1,0 +1,195 @@
+//! The life of the tabs: open, select, close, and what their terminals
+//! report.
+
+use std::time::Instant;
+
+use iced::Task;
+use iced_term::actions::Action;
+use iced_term::settings::{FontSettings, Settings, ThemeSettings};
+use iced_term::{AlacrittyEvent, BackendCommand, Terminal, TerminalView};
+use lkterm_ipc::NodeState;
+
+use super::tab::Tab;
+use super::{App, Message, shortcut};
+use crate::data::launch::Launch;
+use crate::data::tree::NodeId;
+use crate::theme;
+
+impl App {
+    /// Starts a program in a new tab below `parent`.
+    pub(super) fn open(
+        &mut self,
+        parent: Option<NodeId>,
+        profile: usize,
+        launch: Launch,
+        title: Option<String>,
+        keep_after_exit: bool,
+    ) -> Result<NodeId, String> {
+        let id = self
+            .tree
+            .add(parent)
+            .ok_or_else(|| "the parent tab does not exist".to_string())?;
+
+        let settings = Settings {
+            backend: launch.settings(id),
+            font: FontSettings {
+                font_type: theme::font(),
+                ..FontSettings::default()
+            },
+            theme: ThemeSettings::new(Box::new(theme::midnight_purple())),
+        };
+        let mut term = match Terminal::new(id, settings) {
+            Ok(term) => term,
+            Err(error) => {
+                self.tree.remove(id);
+                return Err(format!("cannot start '{}': {error}", launch.program));
+            }
+        };
+        // The terminal has its own actions for the shortcut keys: it sends
+        // control characters to the shell. Turn those actions off.
+        term.handle(iced_term::Command::AddBindings(
+            shortcut::reserved_bindings(),
+        ));
+        if let Some(layout) = self.layout {
+            term.resize(layout);
+        }
+
+        self.tabs
+            .insert(id, Tab::new(term, profile, launch, title, keep_after_exit));
+
+        Ok(id)
+    }
+
+    /// Opens the shell of a profile from the window, and shows it. A failure
+    /// has no place to be shown yet, so the tree stays as it was.
+    ///
+    /// `profile` is a position in the profile list. `None`: the profile of
+    /// the parent, or the default one for a top-level tab.
+    pub(super) fn open_shell(
+        &mut self,
+        profile: Option<usize>,
+        parent: Option<NodeId>,
+    ) -> Task<Message> {
+        let inherited = parent
+            .and_then(|id| self.tabs.get(&id))
+            .map(|tab| tab.profile);
+        let index = profile.or(inherited).unwrap_or(0);
+        let Some(profile) = self.profiles.get(index) else {
+            // A shortcut for a profile that this machine does not have.
+            return Task::none();
+        };
+
+        let launch = profile.launch(&[], None);
+        match self.open(parent, index, launch, None, false) {
+            Ok(id) => self.select(id),
+            Err(_) => Task::none(),
+        }
+    }
+
+    pub(super) fn select(&mut self, id: NodeId) -> Task<Message> {
+        let Some(tab) = self.tabs.get_mut(&id) else {
+            return Task::none();
+        };
+        tab.unread = false;
+        self.active = Some(id);
+        // The menu was for the tab that was on screen.
+        self.menu = None;
+
+        TerminalView::focus(tab.term.widget_id().clone())
+    }
+
+    pub(super) fn step(&mut self, step: isize) -> Task<Message> {
+        match self.active.and_then(|id| self.tree.neighbor(id, step)) {
+            Some(id) => self.select(id),
+            None => Task::none(),
+        }
+    }
+
+    /// Closes a tab and all tabs below it. The window stays open without
+    /// tabs: it then shows how to open one.
+    pub(super) fn close(&mut self, id: NodeId) -> Task<Message> {
+        if !self.tree.contains(id) {
+            return Task::none();
+        }
+
+        let next = match self.active {
+            Some(active) if self.tree.is_inside(active, id) => self.tree.successor(id),
+            other => other,
+        };
+        for removed in self.tree.remove(id) {
+            // Dropping the terminal ends its program.
+            self.tabs.remove(&removed);
+        }
+
+        match next.or_else(|| self.tree.flatten().first().map(|&(id, _)| id)) {
+            Some(next) => self.select(next),
+            None => {
+                self.active = None;
+                self.menu = None;
+                Task::none()
+            }
+        }
+    }
+
+    pub(super) fn on_terminal(&mut self, id: NodeId, command: BackendCommand) -> Task<Message> {
+        let is_active = self.active == Some(id);
+        let Some(tab) = self.tabs.get_mut(&id) else {
+            // An event of a tab that was closed.
+            return Task::none();
+        };
+
+        let mut new_layout = None;
+        match &command {
+            BackendCommand::ProcessAlacrittyEvent(AlacrittyEvent::Wakeup) => {
+                tab.last_output = Instant::now();
+                tab.unread = !is_active;
+            }
+            BackendCommand::ProcessAlacrittyEvent(AlacrittyEvent::ChildExit(code)) => {
+                tab.exit_code = Some(*code);
+            }
+            BackendCommand::Resize(Some(layout), _) => new_layout = Some(*layout),
+            _ => {}
+        }
+
+        match tab.term.handle(iced_term::Command::ProxyToBackend(command)) {
+            Action::Shutdown => return self.on_exit(id),
+            Action::ChangeTitle(title) => tab.retitle(&title),
+            Action::ResetTitle => tab.retitle(""),
+            Action::Ignore => {}
+        }
+
+        // Only the tab on screen learns its size from the window. Give the
+        // same size to the others, or their programs draw for a wrong size.
+        if let Some(layout) = new_layout
+            && self.layout != Some(layout)
+        {
+            self.layout = Some(layout);
+            for (&other, tab) in &mut self.tabs {
+                if other != id {
+                    tab.term.resize(layout);
+                }
+            }
+        }
+
+        Task::none()
+    }
+
+    /// The program of a tab ended.
+    fn on_exit(&mut self, id: NodeId) -> Task<Message> {
+        let has_children = self.tree.has_children(id);
+        let Some(tab) = self.tabs.get_mut(&id) else {
+            return Task::none();
+        };
+        tab.state = NodeState::Exited {
+            code: tab.exit_code,
+        };
+
+        // A tab with children stays, or the children lose their place in
+        // the tree. A tab opened by `lk` stays, so its result can be read.
+        if tab.keep_after_exit || has_children {
+            Task::none()
+        } else {
+            self.close(id)
+        }
+    }
+}
