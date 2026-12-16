@@ -1,0 +1,63 @@
+# Builds lkterm for Windows, makes the .zip file and the installer, and
+# tests the installer on the build machine. ci.yml calls it for each push.
+# release.yml calls it for each version.
+name: package
+
+on:
+  workflow_call:
+    outputs:
+      version:
+        description: The version in Cargo.toml.
+        value: ${{ jobs.windows.outputs.version }}
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Version
+        id: version
+        run: |
+          $packages = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages
+          $version = ($packages | Where-Object name -eq lkterm).version
+          if (-not $version) { throw "Cargo.toml has no version for lkterm." }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Build
+        run: cargo build --release --workspace --locked
+      - name: Zip file
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $files = "target\release\lkterm.exe", "target\release\lk.exe", "LICENSE", "README.md"
+          Compress-Archive -Path $files -DestinationPath "dist\lkterm-${{ steps.version.outputs.version }}-windows-x64.zip"
+      - name: Installer
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y }
+          & $iscc "/DAppVersion=${{ steps.version.outputs.version }}" installer\lkterm.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test the installer
+        run: installer\test.ps1 -Setup (Get-Item dist\lkterm-*-setup.exe).FullName
+      - name: Checksums
+        run: |
+          Get-ChildItem dist -File |
+            ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } |
+            Set-Content dist\SHA256SUMS.txt
+          Get-Content dist\SHA256SUMS.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lkterm-windows
+          path: dist/
+          if-no-files-found: error
