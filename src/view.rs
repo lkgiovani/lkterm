@@ -2,5 +2,6 @@
 //! application and sends its messages back.
 
 pub mod menu;
+pub mod settings;
 pub mod sidebar;
 pub mod welcome;

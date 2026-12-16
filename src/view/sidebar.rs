@@ -7,7 +7,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, mouse};
 
-use crate::app::Message;
+use crate::app::{Message, settings};
 use crate::data::profile::Profile;
 use crate::data::tree::NodeId;
 use crate::theme::ui;
@@ -55,6 +55,7 @@ pub fn view<'a>(
     profiles: &'a [Profile],
     width: f32,
     resizing: bool,
+    settings_open: bool,
 ) -> Element<'a, Message> {
     let header = row![
         label("abas"),
@@ -84,6 +85,8 @@ pub fn view<'a>(
         scrollable(tabs).height(Length::Fill),
         line(ui::BORDER).width(Length::Fill).height(1),
         new_tab,
+        line(ui::BORDER).width(Length::Fill).height(1),
+        settings_row(settings_open),
     ]
     .width(width)
     .height(Length::Fill);
@@ -201,6 +204,42 @@ fn launcher<'a>(index: usize, profile: &'a Profile) -> Element<'a, Message> {
     .align_y(Alignment::Center)
     .padding([2, 8])
     .into()
+}
+
+/// The line that opens the settings page. `open`: the page is on screen.
+fn settings_row<'a>(open: bool) -> Element<'a, Message> {
+    let content = row![
+        container(text("configurações").size(12).wrapping(Wrapping::None))
+            .width(Length::Fill)
+            .clip(true),
+        text("Ctrl+,").size(12).color(ui::TEXT_DIM),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+
+    button(content)
+        .width(Length::Fill)
+        .padding([6, 8])
+        .style(move |_, status| {
+            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            let background = match (open, hovered) {
+                (true, _) => Some(ui::ACTIVE),
+                (false, true) => Some(ui::HOVER),
+                (false, false) => None,
+            };
+
+            button::Style {
+                background: background.map(Background::Color),
+                text_color: if open || hovered {
+                    ui::TEXT
+                } else {
+                    ui::TEXT_DIM
+                },
+                ..button::Style::default()
+            }
+        })
+        .on_press(Message::Settings(settings::Message::Toggle))
+        .into()
 }
 
 /// A small button with a tooltip.

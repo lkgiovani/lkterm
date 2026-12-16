@@ -94,6 +94,9 @@ impl App {
         self.active = Some(id);
         // The menu was for the tab that was on screen.
         self.menu = None;
+        // The user asked for a tab, so the tab takes the place of the
+        // settings page.
+        self.settings.close();
 
         TerminalView::focus(tab.term.widget_id().clone())
     }

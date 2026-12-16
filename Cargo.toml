@@ -28,11 +28,18 @@ publish.workspace = true
 iced = { version = "0.14", features = ["advanced"] }
 iced_term = { path = "vendor/iced_term" }
 lkterm_ipc.workspace = true
+# Opens the download page in the browser.
+open = "5"
+# The update: HTTPS with the ring cryptography, which needs no cmake.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.11"
 tokio = { version = "1", features = ["sync"] }
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 
 [target."cfg(windows)".dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Security", "Win32_System_Threading"] }
 winreg = "0.56.0"
 
 # The software renderer of iced, with a fix for slow text in a canvas.

@@ -6,7 +6,7 @@ use iced::{event, window};
 use iced_term::TermMode;
 use iced_term::bindings::{Binding, BindingAction, InputKind};
 
-use super::Message;
+use super::{Message, settings};
 use crate::data::prefs::Zoom;
 use crate::view::sidebar::PROFILE_SHORTCUTS;
 
@@ -15,6 +15,8 @@ const SHORTCUT_MODIFIERS: Modifiers = Modifiers::CTRL.union(Modifiers::SHIFT);
 /// The keys that change the zoom, pressed with Ctrl. Shift may be held too:
 /// on many keyboards "+" needs it.
 const ZOOM_KEYS: [&str; 5] = ["+", "=", "-", "_", "0"];
+/// The key that opens the settings page, pressed with Ctrl.
+const SETTINGS_KEY: &str = ",";
 
 /// The digit keys, by their position on the keyboard. Ctrl+Shift+<digit>
 /// opens a tab with the profile of that number.
@@ -62,8 +64,11 @@ pub(super) fn reserved_bindings() -> Vec<(Binding<InputKind>, BindingAction)> {
             .map(|modifiers| (InputKind::Char(key.to_string()), modifiers))
     });
 
+    let settings_key = (InputKind::Char(SETTINGS_KEY.to_string()), Modifiers::CTRL);
+
     tab_keys
         .chain(zoom_keys)
+        .chain([settings_key])
         .map(|(target, modifiers)| {
             let binding = Binding {
                 target,
@@ -124,6 +129,11 @@ pub(super) fn shortcut(
     }
     if let Some(zoom) = zoom_key(&key, modifiers) {
         return Some(Message::Zoom(zoom));
+    }
+    if modifiers == Modifiers::CTRL
+        && matches!(&key, Key::Character(character) if character.as_str() == SETTINGS_KEY)
+    {
+        return Some(Message::Settings(settings::Message::Toggle));
     }
     if modifiers != SHORTCUT_MODIFIERS {
         return None;
@@ -213,10 +223,22 @@ mod tests {
     }
 
     #[test]
+    fn ctrl_with_a_comma_opens_the_settings() {
+        let comma = || Key::Character(",".into());
+
+        assert!(matches!(
+            press(comma(), Modifiers::CTRL),
+            Some(Message::Settings(settings::Message::Toggle))
+        ));
+        assert!(press(comma(), Modifiers::empty()).is_none());
+        assert!(press(comma(), SHORTCUT_MODIFIERS).is_none());
+    }
+
+    #[test]
     fn every_shortcut_key_is_taken_from_the_terminal() {
         let reserved = reserved_bindings();
 
-        let expected = shortcuts().len() + PROFILE_SHORTCUTS + ZOOM_KEYS.len() * 2;
+        let expected = shortcuts().len() + PROFILE_SHORTCUTS + ZOOM_KEYS.len() * 2 + 1;
         assert_eq!(reserved.len(), expected);
         assert!(
             reserved

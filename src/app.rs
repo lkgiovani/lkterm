@@ -3,6 +3,7 @@
 //! The parts with one job each are in the modules below.
 
 mod remote;
+pub mod settings;
 mod shortcut;
 mod tab;
 mod tabs;
@@ -18,6 +19,7 @@ use iced::{
 use iced_term::TerminalView;
 use lkterm_ipc::NodeState;
 
+use crate::data::install::Install;
 use crate::data::launch::Launch;
 use crate::data::prefs::{self, Prefs, SIDEBAR_DEFAULT, Zoom};
 use crate::data::profile::{self, Profile};
@@ -26,7 +28,9 @@ use crate::theme::ui;
 use crate::view::menu::{self, Menu, Target};
 use crate::view::sidebar::{self, Entry};
 use crate::view::welcome;
+use crate::view::{self};
 use remote::Call;
+use settings::Settings;
 use tab::Tab;
 
 pub const APP_NAME: &str = "lkterm";
@@ -78,6 +82,7 @@ pub enum Message {
     Paste,
     /// The clipboard gave its text. `None`: it has no text.
     Pasted(Option<String>),
+    Settings(settings::Message),
 }
 
 pub struct App {
@@ -96,10 +101,16 @@ pub struct App {
     sidebar_drag: Option<f32>,
     /// The menu of the right mouse button, while it is open.
     menu: Option<Menu>,
+    settings: Settings,
 }
 
 impl App {
     pub fn new() -> (Self, Task<Message>) {
+        let install = Install::current();
+        if let Some(install) = &install {
+            install.start();
+        }
+
         let mut app = Self {
             tree: Tree::default(),
             tabs: HashMap::new(),
@@ -109,6 +120,7 @@ impl App {
             prefs: Prefs::load(),
             sidebar_drag: None,
             menu: None,
+            settings: Settings::new(install),
         };
         let launch = Launch::from_args().unwrap_or_else(|| app.profiles[0].launch(&[], None));
         let first = app
@@ -120,6 +132,10 @@ impl App {
     }
 
     pub fn title(&self) -> String {
+        if self.settings.open {
+            return format!("Configurações — {APP_NAME}");
+        }
+
         match self.active.and_then(|id| self.tabs.get(&id)) {
             Some(tab) => format!("{} — {APP_NAME}", tab.title()),
             None => APP_NAME.to_string(),
@@ -146,11 +162,17 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
-        // Each action of the user closes the menu. The output of a program
-        // and a request of `lk` are not actions of the user.
+        // Each action of the user closes the menu. The output of a program,
+        // a request of `lk` and the result of an update are not actions of
+        // the user.
         let keeps_menu = matches!(
             message,
-            Message::Terminal(_) | Message::Ipc(_) | Message::Pasted(_)
+            Message::Terminal(_)
+                | Message::Ipc(_)
+                | Message::Pasted(_)
+                | Message::Settings(
+                    settings::Message::Checked(_) | settings::Message::Installed(_)
+                )
         );
         if !keeps_menu {
             self.menu = None;
@@ -226,6 +248,7 @@ impl App {
                 self.paste(text);
                 Task::none()
             }
+            Message::Settings(message) => self.on_settings(message),
         }
     }
 
@@ -257,23 +280,30 @@ impl App {
         // The edge of the tree and the menu own the mouse and the keys
         // while they are in use.
         let inert = self.sidebar_drag.is_some() || self.menu.is_some();
-        let terminal: Element<'_, Message> =
-            match self.active.and_then(|id| Some((id, self.tabs.get(&id)?))) {
-                // The key gives each tab its own widget state. Without it, a
-                // tab that comes on screen keeps the size of the previous one.
-                Some((id, tab)) => {
-                    let view = if inert {
-                        TerminalView::show_inert(&tab.term)
-                    } else {
-                        TerminalView::show(&tab.term)
-                    };
-                    keyed_column([(id, view.map(Message::Terminal))])
-                        .width(Length::Fill)
-                        .height(Length::Fill)
-                        .into()
-                }
-                None => welcome::view(&self.profiles),
-            };
+        let shown = if self.settings.open {
+            None
+        } else {
+            self.active.and_then(|id| Some((id, self.tabs.get(&id)?)))
+        };
+        let terminal: Element<'_, Message> = match shown {
+            // The key gives each tab its own widget state. Without it, a
+            // tab that comes on screen keeps the size of the previous one.
+            Some((id, tab)) => {
+                let view = if inert {
+                    TerminalView::show_inert(&tab.term)
+                } else {
+                    TerminalView::show(&tab.term)
+                };
+                keyed_column([(id, view.map(Message::Terminal))])
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .into()
+            }
+            None if self.settings.open => {
+                view::settings::view(&self.settings).map(Message::Settings)
+            }
+            None => welcome::view(&self.profiles),
+        };
 
         // The tree is a layer over the terminal, not a column beside it.
         // A drag of its edge then moves only the tree. The terminal gets its
@@ -286,6 +316,7 @@ impl App {
             &self.profiles,
             self.sidebar_drag.unwrap_or(width),
             self.sidebar_drag.is_some(),
+            self.settings.open,
         );
 
         let mut layers = stack![terminal, sidebar];
@@ -313,6 +344,8 @@ impl App {
         }
         if self.menu.is_some() {
             events.push(event::listen_with(menu_events));
+        } else if self.settings.open {
+            events.push(event::listen_with(settings_events));
         }
 
         Subscription::batch(terminals.chain(events))
@@ -373,6 +406,21 @@ impl App {
         {
             tab.term.paste(&text);
         }
+    }
+}
+
+/// The Escape key closes the settings page.
+fn settings_events(
+    event: iced::Event,
+    _status: event::Status,
+    _window: window::Id,
+) -> Option<Message> {
+    match event {
+        iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: Key::Named(Named::Escape),
+            ..
+        }) => Some(Message::Settings(settings::Message::Close)),
+        _ => None,
     }
 }
 

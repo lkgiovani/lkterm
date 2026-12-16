@@ -1,0 +1,201 @@
+//! The settings page. It takes the place of the terminal while it is open.
+
+use iced::widget::{button, column, container, row, scrollable, space, text};
+use iced::{Alignment, Background, Border, Color, Element, Length};
+
+use crate::app::settings::{Message, Settings, Update};
+use crate::data::update::Version;
+use crate::theme::ui;
+
+/// The text does not get wider than this. A long line is hard to read.
+const WIDTH: f32 = 620.0;
+
+pub fn view<'a>(settings: &'a Settings) -> Element<'a, Message> {
+    let header = row![
+        text("Configurações").size(20),
+        space().width(Length::Fill),
+        action("Voltar (Esc)", Kind::Normal, Some(Message::Close)),
+    ]
+    .align_y(Alignment::Center);
+
+    let page = column![
+        header,
+        section("versão", version(settings)),
+        section("atualização", update(settings)),
+        section("desinstalar", uninstall(settings)),
+    ]
+    .spacing(28)
+    .max_width(WIDTH);
+
+    scrollable(container(page).padding(32).width(Length::Fill))
+        .height(Length::Fill)
+        .into()
+}
+
+fn version<'a>(settings: &'a Settings) -> Element<'a, Message> {
+    let origin = match &settings.install {
+        Some(install) => format!("Instalado em {}", install.directory.display()),
+        None => "Cópia avulsa: ela não veio do instalador.".to_string(),
+    };
+
+    column![
+        text(format!("lkterm {}", Version::current())).size(15),
+        note(origin),
+    ]
+    .spacing(4)
+    .into()
+}
+
+fn update<'a>(settings: &'a Settings) -> Element<'a, Message> {
+    let installed = settings.install.is_some();
+    let search = |label| action(label, Kind::Normal, Some(Message::Check));
+
+    let (status, control): (Element<'a, Message>, Element<'a, Message>) = match &settings.update {
+        Update::Idle => (
+            note("Procura a versão mais nova no GitHub."),
+            search("Procurar atualização"),
+        ),
+        Update::Checking => (
+            note("Procurando..."),
+            action("Procurar atualização", Kind::Normal, None),
+        ),
+        Update::UpToDate => (
+            plain("Você já tem a versão mais nova."),
+            search("Procurar de novo"),
+        ),
+        Update::Available(release) if installed => (
+            plain(format!("A versão {} está disponível.", release.version)),
+            action(
+                format!("Atualizar para {}", release.version),
+                Kind::Normal,
+                Some(Message::Install),
+            ),
+        ),
+        // A loose copy has no installer to run. The user gets the new
+        // files from the page.
+        Update::Available(release) => (
+            plain(format!("A versão {} está disponível.", release.version)),
+            action(
+                "Abrir a página de download",
+                Kind::Normal,
+                Some(Message::Downloads),
+            ),
+        ),
+        Update::Installing(release) => (
+            note(format!(
+                "Baixando e instalando a versão {}...",
+                release.version
+            )),
+            action("Atualizando...", Kind::Normal, None),
+        ),
+        Update::Installed(version) => (
+            plain(format!(
+                "A versão {version} está instalada. Esta janela continua na versão antiga. \
+                 Abra uma janela nova para usar a versão nova."
+            )),
+            search("Procurar de novo"),
+        ),
+        Update::Failed(error) => (
+            text(error.to_string()).size(13).color(ui::RED).into(),
+            search("Tentar de novo"),
+        ),
+    };
+
+    let mut content = column![status, control].spacing(10);
+    if installed {
+        content = content.push(note(
+            "A atualização não fecha as janelas abertas. Elas continuam na versão antiga.",
+        ));
+    }
+
+    content.into()
+}
+
+fn uninstall<'a>(settings: &'a Settings) -> Element<'a, Message> {
+    if settings.install.is_none() {
+        return note(
+            "Esta cópia não veio do instalador. Para remover, apague a pasta do programa.",
+        );
+    }
+
+    let mut content = if settings.confirms_uninstall {
+        column![
+            plain(
+                "As abas desta janela vão fechar. Feche também as outras janelas do lkterm: \
+                 o desinstalador espera por elas."
+            ),
+            row![
+                action("Desinstalar agora", Kind::Danger, Some(Message::Uninstall)),
+                action("Cancelar", Kind::Normal, Some(Message::CancelUninstall)),
+            ]
+            .spacing(8),
+        ]
+    } else {
+        column![
+            note("Remove o programa e as preferências deste computador."),
+            action("Desinstalar", Kind::Danger, Some(Message::AskUninstall)),
+        ]
+    }
+    .spacing(10);
+
+    if let Some(error) = &settings.uninstall_error {
+        let error = format!("O desinstalador não abriu: {error}");
+        content = content.push(text(error).size(13).color(ui::RED));
+    }
+
+    content.into()
+}
+
+/// A part of the page, with its small gray title.
+fn section<'a>(title: &'a str, body: Element<'a, Message>) -> Element<'a, Message> {
+    column![text(title).size(12).color(ui::TEXT_DIM), body]
+        .spacing(8)
+        .into()
+}
+
+fn plain<'a>(content: impl text::IntoFragment<'a>) -> Element<'a, Message> {
+    text(content).size(13).into()
+}
+
+/// A text that explains. It is less visible than the text around it.
+fn note<'a>(content: impl text::IntoFragment<'a>) -> Element<'a, Message> {
+    text(content).size(13).color(ui::TEXT_DIM).into()
+}
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Normal,
+    /// For an action that the user cannot undo.
+    Danger,
+}
+
+/// A button. `None`: it shows, but it cannot be used now.
+fn action<'a>(
+    label: impl text::IntoFragment<'a>,
+    kind: Kind,
+    message: Option<Message>,
+) -> Element<'a, Message> {
+    button(text(label).size(13))
+        .padding([6, 12])
+        .style(move |_, status| {
+            let (text_color, border) = match (kind, status) {
+                (_, button::Status::Disabled) => (ui::GRAY, ui::BORDER),
+                (Kind::Normal, _) => (ui::TEXT, ui::BORDER),
+                (Kind::Danger, _) => (ui::RED, ui::RED),
+            };
+            let background = match status {
+                button::Status::Hovered | button::Status::Pressed => ui::ACTIVE,
+                button::Status::Disabled => Color::TRANSPARENT,
+                button::Status::Active => ui::HOVER,
+            };
+
+            button::Style {
+                background: Some(Background::Color(background)),
+                text_color,
+                border: Border::default().rounded(4).color(border).width(1),
+                ..button::Style::default()
+            }
+        })
+        .on_press_maybe(message)
+        .into()
+}
