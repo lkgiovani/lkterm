@@ -15,6 +15,7 @@ const EXIT_TIMEOUT: u8 = 124;
 #[derive(Parser)]
 #[command(
     name = "lk",
+    version,
     about = "Controls the lkterm tab tree from inside a tab",
     after_help = "Example:\n  id=$(lk spawn --title tests -- cargo test)\n  lk wait $id\n  lk read $id --lines 40\n  lk close $id"
 )]
