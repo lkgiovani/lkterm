@@ -1,0 +1,4 @@
+# Windows build made from Linux/WSL. See scripts/win.sh.
+# crt-static links libunwind into the .exe, so it runs without extra DLLs.
+[target.x86_64-pc-windows-gnullvm]
+rustflags = ["-C", "target-feature=+crt-static"]

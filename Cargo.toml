@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = ["vendor/iced_term"]
+# A copy of another project with one fix. It keeps its own style and lints.
+exclude = ["vendor/iced_tiny_skia"]
+
+# The software renderer of iced, with a fix for slow text in a canvas.
+# See vendor/iced_tiny_skia/README.md.
+[patch.crates-io]
+iced_tiny_skia = { path = "vendor/iced_tiny_skia" }
+
+# GUI code is slow without optimization. Optimize dependencies in dev builds too.
+# Dependencies carry no debug info: it keeps the dev .exe small and the link fast.
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+# The terminal widget draws every frame. Optimize it in dev builds too.
+[profile.dev.package.iced_term]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
