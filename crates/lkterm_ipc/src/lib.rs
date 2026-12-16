@@ -1,0 +1,258 @@
+//! Protocol between the lkterm window (server) and the `lk` command (client).
+//!
+//! The window listens on a local socket: a named pipe on Windows, an abstract
+//! Unix socket on Linux. One connection carries one request and one response.
+//! Each of them is one line of JSON.
+
+use std::io::{self, BufRead, BufReader, Write};
+use std::sync::Arc;
+
+use interprocess::local_socket::prelude::*;
+use interprocess::local_socket::{GenericNamespaced, ListenerOptions, Stream};
+use serde::{Deserialize, Serialize};
+
+/// Environment variable with the socket name. The window sets it in every tab.
+pub const ENV_SOCKET: &str = "LKTERM_SOCKET";
+/// Environment variable with the id of the tab a program runs in.
+pub const ENV_NODE: &str = "LKTERM_ID";
+
+pub type NodeId = u64;
+
+/// The socket name of the lkterm window with this process id.
+pub fn socket_name(pid: u32) -> String {
+    format!("lkterm-{pid}")
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+pub enum Request {
+    /// Open a new tab.
+    Spawn(Spawn),
+    /// All tabs, in the order of the tree.
+    List,
+    /// One tab.
+    Status { id: NodeId },
+    /// The text of a tab. `lines` keeps only the last lines.
+    Read { id: NodeId, lines: Option<usize> },
+    /// Type text into a tab.
+    Send { id: NodeId, text: String },
+    /// Close a tab and all tabs below it.
+    Close { id: NodeId },
+    /// Show a tab.
+    Focus { id: NodeId },
+    /// Set the title of a tab.
+    Title { id: NodeId, title: String },
+    /// The names of the profiles a tab can start with.
+    Profiles,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Spawn {
+    /// The tab that owns the new tab. `None`: the new tab is a root.
+    pub parent: Option<NodeId>,
+    /// Name of the profile, for example `PowerShell` or `Ubuntu`.
+    /// `None`: the profile of the parent tab.
+    #[serde(default)]
+    pub profile: Option<String>,
+    pub title: Option<String>,
+    /// Start directory. `None`: the home directory.
+    pub cwd: Option<String>,
+    /// Program and arguments. Empty: the shell of the profile.
+    pub command: Vec<String>,
+    /// Show the new tab at once.
+    pub focus: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "result", rename_all = "snake_case")]
+pub enum Response {
+    Done,
+    Spawned { id: NodeId },
+    Nodes { nodes: Vec<NodeInfo> },
+    Node { node: NodeInfo },
+    Text { text: String },
+    Profiles { profiles: Vec<String> },
+    Error { message: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NodeInfo {
+    pub id: NodeId,
+    pub parent: Option<NodeId>,
+    /// 0 for a root, 1 for its children, and so on.
+    pub depth: usize,
+    pub title: String,
+    /// Name of the profile the tab started with.
+    #[serde(default)]
+    pub profile: String,
+    pub state: NodeState,
+    /// Milliseconds since the tab last printed something.
+    pub idle_ms: u64,
+    /// The tab is the one on screen.
+    pub focused: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum NodeState {
+    Running,
+    /// The program of the tab ended. The tab stays until someone closes it.
+    Exited {
+        code: Option<i32>,
+    },
+}
+
+/// Sends one request to the window and waits for the response.
+pub fn request(socket: &str, request: &Request) -> io::Result<Response> {
+    let name = socket.to_ns_name::<GenericNamespaced>()?;
+    let mut connection = BufReader::new(Stream::connect(name)?);
+
+    let mut line = serde_json::to_string(request)?;
+    line.push('\n');
+    connection.get_mut().write_all(line.as_bytes())?;
+
+    let mut answer = String::new();
+    connection.read_line(&mut answer)?;
+    if answer.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "lkterm closed the connection without an answer",
+        ));
+    }
+
+    Ok(serde_json::from_str(&answer)?)
+}
+
+/// Listens on the socket and answers each request with `handler`.
+///
+/// It blocks the thread for as long as the socket is open. Each connection
+/// gets its own thread, so a client that connects and stays silent does not
+/// stop the others.
+pub fn serve<H>(socket: &str, handler: H) -> io::Result<()>
+where
+    H: Fn(Request) -> Response + Send + Sync + 'static,
+{
+    let name = socket.to_ns_name::<GenericNamespaced>()?;
+    let listener = ListenerOptions::new().name(name).create_sync()?;
+    let handler = Arc::new(handler);
+
+    for connection in listener.incoming() {
+        let Ok(connection) = connection else {
+            continue;
+        };
+        let handler = Arc::clone(&handler);
+        std::thread::spawn(move || {
+            // A client that fails halfway only loses its own request.
+            let _ = answer(connection, handler.as_ref());
+        });
+    }
+
+    Ok(())
+}
+
+fn answer<H>(connection: Stream, handler: &H) -> io::Result<()>
+where
+    H: Fn(Request) -> Response,
+{
+    let mut connection = BufReader::new(connection);
+    let mut line = String::new();
+    connection.read_line(&mut line)?;
+
+    let response = match serde_json::from_str(&line) {
+        Ok(request) => handler(request),
+        Err(error) => Response::Error {
+            message: format!("invalid request: {error}"),
+        },
+    };
+
+    let mut line = serde_json::to_string(&response)?;
+    line.push('\n');
+    connection.get_mut().write_all(line.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn request_is_one_line_of_tagged_json() {
+        let request = Request::Read {
+            id: 3,
+            lines: Some(20),
+        };
+        let json = serde_json::to_string(&request).unwrap();
+
+        assert_eq!(json, r#"{"cmd":"read","id":3,"lines":20}"#);
+        assert_eq!(serde_json::from_str::<Request>(&json).unwrap(), request);
+    }
+
+    #[test]
+    fn spawn_round_trips() {
+        let request = Request::Spawn(Spawn {
+            parent: Some(1),
+            profile: Some("Ubuntu".to_string()),
+            title: Some("tests".to_string()),
+            cwd: None,
+            command: vec!["cargo".to_string(), "test".to_string()],
+            focus: false,
+        });
+        let json = serde_json::to_string(&request).unwrap();
+
+        assert!(!json.contains('\n'));
+        assert_eq!(serde_json::from_str::<Request>(&json).unwrap(), request);
+    }
+
+    #[test]
+    fn client_and_server_talk_over_the_socket() {
+        let socket = format!("lkterm-test-{}", std::process::id());
+        let server_socket = socket.clone();
+        std::thread::spawn(move || {
+            serve(&server_socket, |request| match request {
+                Request::Status { id } => Response::Spawned { id: id + 1 },
+                _ => Response::Done,
+            })
+            .unwrap();
+        });
+
+        // The server thread needs a moment to open the socket.
+        let mut response = None;
+        for _ in 0..50 {
+            match request(&socket, &Request::Status { id: 41 }) {
+                Ok(answer) => {
+                    response = Some(answer);
+                    break;
+                }
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(20)),
+            }
+        }
+
+        assert_eq!(response, Some(Response::Spawned { id: 42 }));
+        assert_eq!(request(&socket, &Request::List).unwrap(), Response::Done);
+    }
+
+    #[test]
+    fn server_answers_an_invalid_request_with_an_error() {
+        let socket = format!("lkterm-test-invalid-{}", std::process::id());
+        let server_socket = socket.clone();
+        std::thread::spawn(move || serve(&server_socket, |_| Response::Done).unwrap());
+
+        let name = || socket.as_str().to_ns_name::<GenericNamespaced>().unwrap();
+        let mut connection = None;
+        for _ in 0..50 {
+            match Stream::connect(name()) {
+                Ok(stream) => {
+                    connection = Some(BufReader::new(stream));
+                    break;
+                }
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(20)),
+            }
+        }
+        let mut connection = connection.expect("server did not start");
+        connection.get_mut().write_all(b"not json\n").unwrap();
+        let mut answer = String::new();
+        connection.read_line(&mut answer).unwrap();
+
+        let response: Response = serde_json::from_str(&answer).unwrap();
+        assert!(matches!(response, Response::Error { .. }));
+    }
+}
