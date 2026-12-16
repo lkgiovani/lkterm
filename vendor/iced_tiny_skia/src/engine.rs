@@ -9,6 +9,8 @@ use crate::text;
 #[derive(Debug)]
 pub struct Engine {
     text_pipeline: text::Pipeline,
+    /// lkterm: the bounds the clip mask has now, when `draw_text` set them.
+    text_mask_bounds: Option<Rectangle>,
 
     #[cfg(feature = "image")]
     pub(crate) raster_pipeline: crate::raster::Pipeline,
@@ -20,11 +22,18 @@ impl Engine {
     pub fn new() -> Self {
         Self {
             text_pipeline: text::Pipeline::new(),
+            text_mask_bounds: None,
             #[cfg(feature = "image")]
             raster_pipeline: crate::raster::Pipeline::new(),
             #[cfg(feature = "svg")]
             vector_pipeline: crate::vector::Pipeline::new(),
         }
+    }
+
+    /// lkterm: other code changed the clip mask. `draw_text` must build it
+    /// again before it uses it.
+    pub fn forget_text_mask(&mut self) {
+        self.text_mask_bounds = None;
     }
 
     pub fn draw_quad(
@@ -351,7 +360,11 @@ impl Engine {
                 let clip_mask = match physical_bounds.is_within(&clip_bounds) {
                     true => None,
                     false => {
-                        adjust_clip_mask(clip_mask, clip_bounds);
+                        adjust_text_mask(
+                            &mut self.text_mask_bounds,
+                            clip_mask,
+                            clip_bounds,
+                        );
                         Some(clip_mask as &_)
                     }
                 };
@@ -389,7 +402,11 @@ impl Engine {
                 let clip_mask = match physical_bounds.is_within(&clip_bounds) {
                     true => None,
                     false => {
-                        adjust_clip_mask(clip_mask, clip_bounds);
+                        adjust_text_mask(
+                            &mut self.text_mask_bounds,
+                            clip_mask,
+                            clip_bounds,
+                        );
                         Some(clip_mask as &_)
                     }
                 };
@@ -424,7 +441,11 @@ impl Engine {
                 let clip_mask = match physical_bounds.is_within(&clip_bounds) {
                     true => None,
                     false => {
-                        adjust_clip_mask(clip_mask, clip_bounds);
+                        adjust_text_mask(
+                            &mut self.text_mask_bounds,
+                            clip_mask,
+                            clip_bounds,
+                        );
                         Some(clip_mask as &_)
                     }
                 };
@@ -831,6 +852,23 @@ fn rounded_box_sdf(
     let y = (to_center.y.abs() - size.height() + radius).max(0.0);
 
     (x.powf(2.0) + y.powf(2.0)).sqrt() - radius
+}
+
+/// lkterm: sets the clip mask for a text, unless the text before it set the
+/// same bounds.
+///
+/// The mask has the size of the window. To build it is much slower than to
+/// draw one text. Each text of a canvas needs the mask, and all of them need
+/// the same one, so a canvas with many texts built it again for each text.
+fn adjust_text_mask(
+    current: &mut Option<Rectangle>,
+    clip_mask: &mut tiny_skia::Mask,
+    bounds: Rectangle,
+) {
+    if *current != Some(bounds) {
+        adjust_clip_mask(clip_mask, bounds);
+        *current = Some(bounds);
+    }
 }
 
 pub fn adjust_clip_mask(clip_mask: &mut tiny_skia::Mask, bounds: Rectangle) {

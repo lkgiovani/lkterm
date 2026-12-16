@@ -177,6 +177,10 @@ impl Renderer {
                 if !layer.text.is_empty() {
                     let render_span = debug::render(debug::Primitive::Image);
 
+                    // lkterm: the quads, primitives and images above set the
+                    // clip mask without the engine.
+                    self.engine.forget_text_mask();
+
                     for group in &layer.text {
                         for text in group.as_slice() {
                             self.engine.draw_text(
