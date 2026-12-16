@@ -1,1 +1,3 @@
 /target
+# The installer and the .zip file of a release.
+/dist
