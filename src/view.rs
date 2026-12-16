@@ -1,0 +1,6 @@
+//! What the window shows. Each module builds one part from the state of the
+//! application and sends its messages back.
+
+pub mod menu;
+pub mod sidebar;
+pub mod welcome;
