@@ -1,0 +1,65 @@
+# Publishes a version. A tag such as v1.2.3 starts it:
+#   scripts/release.sh 1.2.3
+#   git push origin main v1.2.3
+# The release gets the installer, the .zip file and their SHA-256 sums.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag is the version of Cargo.toml
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          # The first version in the file is the one of [workspace.package].
+          version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::The tag is $TAG, but Cargo.toml has version $version."
+            exit 1
+          fi
+
+  package:
+    needs: version
+    uses: ./.github/workflows/package.yml
+
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: lkterm-windows
+          path: dist
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.package.outputs.version }}
+          NOTES: |
+            ## Instalar
+
+            Baixe `lkterm-${{ needs.package.outputs.version }}-setup.exe` e execute. O instalador não pede administrador.
+
+            O programa não tem assinatura digital. Se o Windows mostrar um aviso, escolha "Mais informações" e depois "Executar assim mesmo".
+
+            Quem já tem o lkterm instalado atualiza por dentro dele: Configurações (`Ctrl+,`) e "Procurar atualização".
+
+            O arquivo `.zip` tem os mesmos programas, sem instalador.
+        run: |
+          gh release create "$TAG" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "lkterm $VERSION" \
+            --notes "$NOTES" \
+            --generate-notes \
+            --verify-tag
