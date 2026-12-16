@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/lkterm_ipc", "vendor/iced_term"]
+members = ["crates/lk", "crates/lkterm_ipc", "vendor/iced_term"]
 # A copy of another project with one fix. It keeps its own style and lints.
 exclude = ["vendor/iced_tiny_skia"]
 
@@ -12,6 +12,7 @@ publish = false
 
 # One version of these for all crates of the workspace.
 [workspace.dependencies]
+lkterm_ipc = { path = "crates/lkterm_ipc" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
