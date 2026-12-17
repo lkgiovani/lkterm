@@ -12,18 +12,18 @@ $directory = Join-Path $env:LOCALAPPDATA 'Programs\lkterm'
 # The AppId of installer\lkterm.iss.
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{AB3AC631-8506-403B-A614-C6A0C32C82B7}_is1'
 
-function Step($text) {
+function Show-Step($text) {
     Write-Host "`n== $text"
 }
 
-function Check($condition, $text) {
+function Show-Check($condition, $text) {
     if (-not $condition) { throw "FAILED: $text" }
     Write-Host "ok: $text"
 }
 
 function Install {
     $setup = Start-Process $Setup -ArgumentList $silent -Wait -PassThru
-    Check ($setup.ExitCode -eq 0) 'the installer ends without an error'
+    Show-Check ($setup.ExitCode -eq 0) 'the installer ends without an error'
 }
 
 function Uninstall {
@@ -36,36 +36,36 @@ function Answers($window) {
     return $LASTEXITCODE -eq 0
 }
 
-Step 'install'
+Show-Step 'install'
 Install
-Check (Test-Path "$directory\lkterm.exe") 'lkterm.exe is in place'
-Check (Test-Path "$directory\lk.exe") 'lk.exe is in place'
-Check (Test-Path "$directory\unins000.exe") 'the uninstaller is in place'
-Check (Test-Path $key) 'Windows knows the program'
+Show-Check (Test-Path "$directory\lkterm.exe") 'lkterm.exe is in place'
+Show-Check (Test-Path "$directory\lk.exe") 'lk.exe is in place'
+Show-Check (Test-Path "$directory\unins000.exe") 'the uninstaller is in place'
+Show-Check (Test-Path $key) 'Windows knows the program'
 $version = & "$directory\lk.exe" --version
-Check ($LASTEXITCODE -eq 0) "lk runs: $version"
+Show-Check ($LASTEXITCODE -eq 0) "lk runs: $version"
 
-Step 'update while a window is open'
+Show-Step 'update while a window is open'
 $window = Start-Process "$directory\lkterm.exe" -PassThru
 $answered = $false
 foreach ($try in 1..60) {
     if (Answers $window) { $answered = $true; break }
     Start-Sleep -Milliseconds 500
 }
-Check $answered 'the window opens and answers lk'
+Show-Check $answered 'the window opens and answers lk'
 Install
 $window.Refresh()
-Check (-not $window.HasExited) 'the window is still open after the update'
-Check (@(Get-ChildItem "$directory\lkterm.old-*.exe").Count -eq 1) 'the program in use got another name'
-Check (Test-Path "$directory\lkterm.exe") 'the new lkterm.exe is in place'
-Check (Answers $window) 'the open window still answers lk'
+Show-Check (-not $window.HasExited) 'the window is still open after the update'
+Show-Check (@(Get-ChildItem "$directory\lkterm.old-*.exe").Count -eq 1) 'the program in use got another name'
+Show-Check (Test-Path "$directory\lkterm.exe") 'the new lkterm.exe is in place'
+Show-Check (Answers $window) 'the open window still answers lk'
 
-Step 'the uninstaller waits for the open window'
+Show-Step 'the uninstaller waits for the open window'
 Uninstall
-Check (Test-Path "$directory\lkterm.exe") 'the program stays while a window is open'
-Check (Test-Path $key) 'Windows still knows the program'
+Show-Check (Test-Path "$directory\lkterm.exe") 'the program stays while a window is open'
+Show-Check (Test-Path $key) 'Windows still knows the program'
 
-Step 'uninstall'
+Show-Step 'uninstall'
 Stop-Process -Id $window.Id -Force
 $window.WaitForExit()
 Uninstall
@@ -74,8 +74,8 @@ foreach ($try in 1..60) {
     if (-not (Test-Path $directory)) { break }
     Start-Sleep -Milliseconds 500
 }
-Check (-not (Test-Path $directory)) 'the program directory is gone'
-Check (-not (Test-Path $key)) 'Windows forgot the program'
-Check (-not (Test-Path (Join-Path $env:APPDATA 'lkterm'))) 'the preferences are gone'
+Show-Check (-not (Test-Path $directory)) 'the program directory is gone'
+Show-Check (-not (Test-Path $key)) 'Windows forgot the program'
+Show-Check (-not (Test-Path (Join-Path $env:APPDATA 'lkterm'))) 'the preferences are gone'
 
 Write-Host "`nThe installer works."
