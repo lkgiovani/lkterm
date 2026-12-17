@@ -25,6 +25,9 @@ Fork of [iced_term](https://github.com/Harzu/iced_term) 0.8.0 by Ilya Shvyryalki
   (`src/pty.rs`): the console host writes the output of a program after the program wrote it,
   and a program that ended at once often lost its last lines.
 - **Arguments are escaped on Windows.** An argument with spaces arrives as one argument.
+- **The view state belongs to one terminal.** A view that takes the place of the view of
+  another terminal starts with a new state. Upstream kept the state of the other terminal:
+  its size was the same, so the new terminal got no resize.
 - **Text access.** `Terminal::text` returns the scrollback and the screen as a string.
 - **Resize without a view.** `Terminal::resize` sets the size of a terminal that is not on
   screen.

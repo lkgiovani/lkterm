@@ -432,7 +432,18 @@ impl Widget<Event, Theme, iced::Renderer> for TerminalView<'_> {
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(TerminalViewState::new())
+        tree::State::new(TerminalViewState::of(self.term.id))
+    }
+
+    /// The state belongs to one terminal. A parent widget can give this
+    /// view the state of the view that was at the same place before, with
+    /// another terminal in it. That state has the size and the focus of the
+    /// other terminal, so start again.
+    fn diff(&self, tree: &mut Tree) {
+        let state = tree.state.downcast_mut::<TerminalViewState>();
+        if state.terminal != self.term.id {
+            *state = TerminalViewState::of(self.term.id);
+        }
     }
 
     fn layout(
@@ -812,6 +823,8 @@ impl<'a> From<TerminalView<'a>> for Element<'a, Event, Theme, iced::Renderer> {
 
 #[derive(Debug, Clone)]
 struct TerminalViewState {
+    /// The terminal that this state is for.
+    terminal: u64,
     focus: bool,
     is_dragged: bool,
     last_click: Option<mouse::Click>,
@@ -823,7 +836,12 @@ struct TerminalViewState {
 
 impl TerminalViewState {
     fn new() -> Self {
+        Self::of(0)
+    }
+
+    fn of(terminal: u64) -> Self {
         Self {
+            terminal,
             focus: false,
             is_dragged: false,
             last_click: None,
