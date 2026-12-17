@@ -68,6 +68,63 @@ impl Tree {
         false
     }
 
+    /// Puts `id`, with all nodes below it, below `parent`, or at the top
+    /// level for `None`. It goes after the nodes that are already there.
+    ///
+    /// A node cannot go below a node of its own branch. So when `parent` is
+    /// somewhere below `id`, `parent` takes the place of `id` first, and
+    /// then `id` goes below it: the two change roles.
+    ///
+    /// Returns false when nothing changed.
+    pub fn move_to(&mut self, id: NodeId, parent: Option<NodeId>) -> bool {
+        if !self.contains(id) || parent == Some(id) || self.parent(id) == parent {
+            return false;
+        }
+
+        if let Some(parent) = parent {
+            if !self.contains(parent) {
+                return false;
+            }
+            if self.is_inside(parent, id) {
+                let place = self.parent(id);
+                self.detach(parent);
+                let siblings = self.children_mut(place);
+                let position = siblings
+                    .iter()
+                    .position(|&sibling| sibling == id)
+                    .unwrap_or(siblings.len());
+                siblings.insert(position, parent);
+                self.set_parent(parent, place);
+            }
+        }
+
+        self.detach(id);
+        self.children_mut(parent).push(id);
+        self.set_parent(id, parent);
+
+        true
+    }
+
+    /// The nodes below `parent`, or the nodes of the top level.
+    fn children_mut(&mut self, parent: Option<NodeId>) -> &mut Vec<NodeId> {
+        match parent.and_then(|parent| self.nodes.get_mut(&parent)) {
+            Some(node) => &mut node.children,
+            None => &mut self.roots,
+        }
+    }
+
+    /// Takes `id` out of the list of its parent. Its own link stays.
+    fn detach(&mut self, id: NodeId) {
+        let parent = self.parent(id);
+        self.children_mut(parent).retain(|&sibling| sibling != id);
+    }
+
+    fn set_parent(&mut self, id: NodeId, parent: Option<NodeId>) {
+        if let Some(node) = self.nodes.get_mut(&id) {
+            node.parent = parent;
+        }
+    }
+
     /// All nodes in the order they are shown, each with its depth.
     pub fn flatten(&self) -> Vec<(NodeId, usize)> {
         let mut ordered = Vec::with_capacity(self.nodes.len());
@@ -201,6 +258,63 @@ mod tests {
         let mut single = Tree::default();
         let only = single.add(None).unwrap();
         assert_eq!(single.successor(only), None);
+    }
+
+    #[test]
+    fn a_child_becomes_a_top_level_node() {
+        let mut tree = sample();
+
+        assert!(tree.move_to(2, None));
+        // Its own child goes with it.
+        assert_eq!(tree.flatten(), [(1, 0), (3, 1), (5, 0), (2, 0), (4, 1)]);
+        assert_eq!(tree.parent(2), None);
+    }
+
+    #[test]
+    fn a_top_level_node_becomes_a_child() {
+        let mut tree = sample();
+
+        assert!(tree.move_to(5, Some(3)));
+        assert_eq!(tree.flatten(), [(1, 0), (2, 1), (4, 2), (3, 1), (5, 2)]);
+        assert!(tree.move_to(1, Some(5)));
+        // 5 was below 1. It takes the place of 1, and 1 goes below it.
+        assert_eq!(tree.flatten(), [(5, 0), (1, 1), (2, 2), (4, 3), (3, 2)]);
+    }
+
+    #[test]
+    fn a_parent_and_a_node_below_it_change_roles() {
+        let mut tree = sample();
+
+        assert!(tree.move_to(1, Some(4)));
+        // 4 is where 1 was, before 5. 1 keeps its other children.
+        assert_eq!(tree.flatten(), [(4, 0), (1, 1), (2, 2), (3, 2), (5, 0)]);
+        assert_eq!(tree.parent(4), None);
+        assert_eq!(tree.parent(1), Some(4));
+        assert!(!tree.has_children(2));
+    }
+
+    #[test]
+    fn a_move_to_the_same_place_changes_nothing() {
+        let mut tree = sample();
+        let before = tree.flatten();
+
+        assert!(!tree.move_to(2, Some(1)));
+        assert!(!tree.move_to(1, None));
+        assert!(!tree.move_to(2, Some(2)));
+        assert!(!tree.move_to(2, Some(99)));
+        assert!(!tree.move_to(99, None));
+        assert_eq!(tree.flatten(), before);
+    }
+
+    #[test]
+    fn a_moved_node_can_be_removed_with_its_branch() {
+        let mut tree = sample();
+        tree.move_to(2, Some(5));
+        let mut removed = tree.remove(5);
+        removed.sort();
+
+        assert_eq!(removed, [2, 4, 5]);
+        assert_eq!(tree.flatten(), [(1, 0), (3, 1)]);
     }
 
     #[test]
