@@ -1484,3 +1484,256 @@ fn the_lk_command_puts_a_tab_at_a_place_of_the_tree() {
     ));
     assert_eq!(window.tree(), [(1, 0), (2, 1), (3, 0)]);
 }
+
+/// A shell that shows how it started, and then runs `sh`. A tab that wakes
+/// up starts it in the place of Claude, so no test starts Claude. Each test
+/// gives its own name: a shell that one test writes cannot start in
+/// another test at the same time.
+fn fake_shell(name: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+
+    let path = std::env::temp_dir().join(format!("lkterm-test-{name}-{}.sh", std::process::id()));
+    std::fs::write(
+        &path,
+        "#!/bin/sh\nprintf 'started:%s\\n' \"$*\"\nexec /bin/sh\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    path.to_string_lossy().into_owned()
+}
+
+/// A window whose profile is a fake shell, with tab "um" on screen.
+fn with_fake_shell(name: &str) -> Window {
+    let mut window = Window::with_tabs(&["um"]);
+    window.app.profiles = vec![Profile::native("sh", &fake_shell(name))];
+
+    window
+}
+
+impl Window {
+    /// Opens a tab with the shell of the profile, in the background, and
+    /// waits until the shell runs.
+    fn open_shell(&mut self, title: &str) -> NodeId {
+        let launch = self.app.profiles[0].launch(&[], None);
+        let id = self
+            .app
+            .open(None, 0, launch, Some(title.to_string()), false)
+            .unwrap();
+        self.settle();
+        self.wait_for(id, "started:");
+
+        id
+    }
+
+    /// What a hook of the Claude in tab `id` reports.
+    fn claude(&mut self, id: NodeId, event: lkterm_ipc::AgentEvent, session: &str) -> Response {
+        let report = lkterm_ipc::AgentReport {
+            event,
+            session: session.to_string(),
+            cwd: Some("/tmp".to_string()),
+            env: std::collections::BTreeMap::from([(
+                "CLAUDE_CONFIG_DIR".to_string(),
+                "/home/me/.claude-work".to_string(),
+            )]),
+        };
+        self.lk(Request::Agent { id, report })
+    }
+
+    /// Sends a request of the `lk` command.
+    fn lk(&mut self, request: Request) -> Response {
+        let (response, task) = self.app.answer(request);
+        self.run(task);
+        self.settle();
+
+        response
+    }
+
+    /// Waits until the text of tab `id` has `wanted`.
+    fn wait_for(&self, id: NodeId, wanted: &str) {
+        let started = Instant::now();
+        while started.elapsed() < std::time::Duration::from_secs(5) {
+            if self.app.tabs[&id].term.text(None).contains(wanted) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+
+        panic!(
+            "tab {id} does not show '{wanted}'. It shows:\n{}",
+            self.app.tabs[&id].term.text(None)
+        );
+    }
+
+    fn state(&self, id: NodeId) -> NodeState {
+        self.app.tabs[&id].state
+    }
+}
+
+#[test]
+fn a_tab_of_claude_sleeps_from_its_menu_and_wakes_up_in_the_same_conversation() {
+    use lkterm_ipc::AgentEvent::{Done, Started, Working};
+
+    let mut window = with_fake_shell("menu");
+    let id = window.open_shell("claude");
+    window.ask(Message::Select(id));
+    window.lk(Request::Send {
+        id,
+        text: "echo marca\n".to_string(),
+    });
+    window.wait_for(id, "marca");
+
+    // Without Claude there is nothing to start again: no sleep.
+    window.right_click("claude");
+    assert!(!window.shows("Dormir"));
+    window.ask(Message::MenuClose);
+
+    // A Claude that works cannot sleep now.
+    window.claude(id, Started, "s-1");
+    window.claude(id, Working, "s-1");
+    window.right_click("claude");
+    assert!(window.shows("Dormir"));
+    window.click("Dormir");
+    assert_eq!(window.state(id), NodeState::Running);
+    window.ask(Message::MenuClose);
+
+    // It finished its answer: now it can.
+    window.claude(id, Done, "s-1");
+    window.right_click("claude");
+    window.click("Dormir");
+    assert_eq!(window.state(id), NodeState::Sleeping);
+    assert_eq!(window.app.tabs[&id].marker(), sidebar::Marker::Sleeping);
+    // The tab keeps its text, and says how to wake it up.
+    assert!(window.app.tabs[&id].term.text(None).contains("marca"));
+    assert!(window.shows("Esta aba está dormindo. O Claude volta na mesma conversa."));
+
+    window.click("Acordar");
+    assert_eq!(window.state(id), NodeState::Running);
+    window.wait_for(id, "started:-c claude --resume s-1;");
+    assert!(!window.shows("Acordar"));
+    assert_eq!(window.keys(), [Keys::Terminal(id)]);
+    // The new program has the account of the Claude that slept.
+    let tab = &window.app.tabs[&id];
+    assert_eq!(
+        tab.launch.env.get("CLAUDE_CONFIG_DIR").map(String::as_str),
+        Some("/home/me/.claude-work")
+    );
+    assert_eq!(tab.launch.cwd, Some(std::path::PathBuf::from("/tmp")));
+    // The woken Claude can sleep again.
+    assert_eq!(
+        tab.resumable().map(|session| session.id.as_str()),
+        Some("s-1")
+    );
+}
+
+#[test]
+fn a_tab_of_claude_sleeps_after_a_time_out_of_sight() {
+    use lkterm_ipc::AgentEvent::{Done, Working};
+
+    let mut window = with_fake_shell("idle");
+    let shown = window.app.active.unwrap();
+    let hidden = window.open_shell("escondida");
+    let busy = window.open_shell("ocupada");
+    window.claude(shown, Done, "s-1");
+    window.claude(hidden, Done, "s-2");
+    window.claude(busy, Working, "s-3");
+
+    let now = Instant::now();
+    window.app.sleep_idle(now);
+    assert_eq!(window.state(hidden), NodeState::Running);
+
+    // Half an hour later: only the tab out of sight with a Claude that
+    // waits sleeps.
+    window
+        .app
+        .sleep_idle(now + std::time::Duration::from_secs(31 * 60));
+    assert_eq!(window.state(hidden), NodeState::Sleeping);
+    assert_eq!(window.state(shown), NodeState::Running);
+    assert_eq!(window.state(busy), NodeState::Running);
+
+    // The user opens it: it wakes up.
+    window.click("escondida");
+    assert_eq!(window.state(hidden), NodeState::Running);
+    window.wait_for(hidden, "started:-c claude --resume s-2;");
+}
+
+#[test]
+fn the_user_chooses_the_time_before_a_tab_sleeps() {
+    let mut window = with_fake_shell("never");
+    let hidden = window.open_shell("escondida");
+    window.claude(hidden, lkterm_ipc::AgentEvent::Done, "s-1");
+
+    window.ask(Message::Settings(settings::Message::Toggle));
+    window.click("Nunca");
+    assert_eq!(window.app.prefs.sleep_after(), None);
+    window
+        .app
+        .sleep_idle(Instant::now() + std::time::Duration::from_secs(24 * 3600));
+    assert_eq!(window.state(hidden), NodeState::Running);
+
+    window.click("10 min");
+    window
+        .app
+        .sleep_idle(Instant::now() + std::time::Duration::from_secs(11 * 60));
+    assert_eq!(window.state(hidden), NodeState::Sleeping);
+}
+
+#[test]
+fn the_lk_command_puts_a_branch_to_sleep_and_wakes_a_tab_up() {
+    use lkterm_ipc::AgentEvent::Done;
+
+    let mut window = with_fake_shell("branch");
+    let parent = window.open_shell("mãe");
+    let child = window
+        .app
+        .open(
+            Some(parent),
+            0,
+            window.app.profiles[0].launch(&[], None),
+            None,
+            false,
+        )
+        .unwrap();
+    window.settle();
+    window.wait_for(child, "started:");
+    window.claude(child, Done, "s-2");
+
+    // The parent has no Claude: only its child sleeps.
+    assert!(matches!(
+        window.lk(Request::Sleep {
+            id: parent,
+            branch: false
+        }),
+        Response::Error { .. }
+    ));
+    assert_eq!(
+        window.lk(Request::Sleep {
+            id: parent,
+            branch: true
+        }),
+        Response::Done
+    );
+    assert_eq!(window.state(child), NodeState::Sleeping);
+    assert_eq!(window.state(parent), NodeState::Running);
+
+    // A text for a sleeping tab wakes it up, and asks to send it again.
+    let Response::Error { message } = window.lk(Request::Send {
+        id: child,
+        text: "oi".to_string(),
+    }) else {
+        panic!("a sleeping tab took a text");
+    };
+    assert!(message.contains("asleep"), "{message}");
+    assert_eq!(window.state(child), NodeState::Running);
+    window.wait_for(child, "started:-c claude --resume s-2;");
+
+    assert_eq!(
+        window.lk(Request::Sleep {
+            id: child,
+            branch: false
+        }),
+        Response::Done
+    );
+    assert_eq!(window.lk(Request::Wake { id: child }), Response::Done);
+    assert_eq!(window.state(child), NodeState::Running);
+}

@@ -75,6 +75,9 @@ pub enum Marker {
     Done,
     /// Ended with another exit code.
     Failed,
+    /// The program was ended to free the memory. It starts again when the
+    /// user opens the tab.
+    Sleeping,
 }
 
 /// `width` is the width of the tree. `resizing` is true while the user drags
@@ -158,6 +161,7 @@ fn item<'a>(entry: Entry, dragged: Option<NodeId>) -> Element<'a, Message> {
         Marker::Unread => ("●", ui::GREEN),
         Marker::Done => ("✓", ui::GRAY),
         Marker::Failed => ("✗", ui::RED),
+        Marker::Sleeping => ("z", ui::TEXT_DIM),
     };
     let id = entry.id;
     let renaming = entry.rename.is_some();

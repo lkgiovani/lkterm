@@ -1,6 +1,7 @@
 //! What the user adjusted in the window. It is kept between runs.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -11,6 +12,10 @@ const ZOOM_DEFAULT: f32 = 1.0;
 const ZOOM_LIMITS: (f32, f32) = (0.5, 3.0);
 /// One step of zoom multiplies or divides the size by this.
 const ZOOM_STEP: f32 = 1.1;
+/// Minutes before a tab with Claude sleeps, before the user changes it.
+pub const SLEEP_DEFAULT: u32 = 30;
+/// The choices for the time before a tab sleeps, in minutes. 0: never.
+pub const SLEEP_CHOICES: [u32; 5] = [0, 10, 30, 60, 120];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -23,6 +28,9 @@ pub struct Prefs {
     /// first profile. The name stays right when the list of profiles
     /// changes, and a position does not.
     pub default_profile: Option<String>,
+    /// Minutes that a tab with Claude waits, out of sight, before it
+    /// sleeps. 0: it never sleeps by itself.
+    pub sleep_after: u32,
 }
 
 impl Default for Prefs {
@@ -31,6 +39,7 @@ impl Default for Prefs {
             sidebar_width: SIDEBAR_DEFAULT,
             zoom: ZOOM_DEFAULT,
             default_profile: None,
+            sleep_after: SLEEP_DEFAULT,
         }
     }
 }
@@ -68,6 +77,12 @@ impl Prefs {
         if let Ok(text) = serde_json::to_string_pretty(self) {
             let _ = std::fs::write(path, text);
         }
+    }
+
+    /// The time before a tab sleeps. `None`: tabs do not sleep by
+    /// themselves.
+    pub fn sleep_after(&self) -> Option<Duration> {
+        (self.sleep_after > 0).then(|| Duration::from_secs(u64::from(self.sleep_after) * 60))
     }
 
     pub fn set_sidebar_width(&mut self, width: f32) {
@@ -178,12 +193,18 @@ mod tests {
                 sidebar_width: 120.0,
                 zoom: 3.0,
                 default_profile: None,
+                sleep_after: SLEEP_DEFAULT,
             }
         );
 
-        // A file of a version without the profile of a new tab.
+        // A file of a version without the profile of a new tab and without
+        // the sleep of tabs.
         let old: Prefs = serde_json::from_str(r#"{"sidebar_width": 200, "zoom": 1}"#).unwrap();
         assert_eq!(old.default_profile, None);
+        assert_eq!(old.sleep_after(), Some(Duration::from_secs(30 * 60)));
+
+        let never: Prefs = serde_json::from_str(r#"{"sleep_after": 0}"#).unwrap();
+        assert_eq!(never.sleep_after(), None);
     }
 
     #[test]
@@ -192,6 +213,7 @@ mod tests {
             sidebar_width: 310.0,
             zoom: 1.21,
             default_profile: Some("Ubuntu".to_string()),
+            sleep_after: 60,
         };
         let text = serde_json::to_string(&prefs).unwrap();
 

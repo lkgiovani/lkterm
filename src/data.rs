@@ -1,5 +1,6 @@
 //! Plain data and rules. Nothing here draws.
 
+pub mod agent;
 pub mod install;
 pub mod launch;
 pub mod prefs;

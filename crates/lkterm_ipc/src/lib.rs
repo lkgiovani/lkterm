@@ -53,6 +53,47 @@ pub enum Request {
     Move { id: NodeId, to: Position },
     /// The names of the profiles a tab can start with.
     Profiles,
+    /// What Claude Code in a tab did. Its hooks send it with `lk hook`.
+    Agent { id: NodeId, report: AgentReport },
+    /// End the program of a tab and keep its text. The tab starts its
+    /// Claude conversation again when it wakes up. `branch`: the tabs
+    /// below it sleep too.
+    Sleep {
+        id: NodeId,
+        #[serde(default)]
+        branch: bool,
+    },
+    /// Start the Claude conversation of a sleeping tab again.
+    Wake { id: NodeId },
+}
+
+/// One step of a Claude Code session, from one of its hooks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentReport {
+    pub event: AgentEvent,
+    /// The id of the conversation. `claude --resume <session>` starts it
+    /// again.
+    pub session: String,
+    /// The directory of the session.
+    #[serde(default)]
+    pub cwd: Option<String>,
+    /// Variables that Claude needs to find the session again, such as its
+    /// account (`CLAUDE_CONFIG_DIR`).
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentEvent {
+    /// The session started, or started again: it waits for the user.
+    Started,
+    /// The user sent a prompt. Claude works on it.
+    Working,
+    /// Claude finished its answer and waits for the user.
+    Done,
+    /// The session ended.
+    Ended,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -140,6 +181,9 @@ pub enum NodeState {
     Exited {
         code: Option<i32>,
     },
+    /// The program of the tab was ended to free the memory. The tab keeps
+    /// its text, and starts its Claude conversation again when it wakes up.
+    Sleeping,
 }
 
 /// Sends one request to the window and waits for the response.
@@ -278,6 +322,38 @@ mod tests {
             assert_eq!(serde_json::to_string(&request).unwrap(), json);
             assert_eq!(serde_json::from_str::<Request>(json).unwrap(), request);
         }
+    }
+
+    #[test]
+    fn a_report_of_claude_round_trips() {
+        let request = Request::Agent {
+            id: 2,
+            report: AgentReport {
+                event: AgentEvent::Done,
+                session: "5f0c".to_string(),
+                cwd: Some("/home/me/code".to_string()),
+                env: BTreeMap::from([("CLAUDE_CONFIG_DIR".to_string(), "/c".to_string())]),
+            },
+        };
+        let json = serde_json::to_string(&request).unwrap();
+
+        assert!(json.contains(r#""cmd":"agent""#));
+        assert!(json.contains(r#""event":"done""#));
+        assert_eq!(serde_json::from_str::<Request>(&json).unwrap(), request);
+    }
+
+    #[test]
+    fn sleep_takes_the_branch_only_when_asked() {
+        let json = r#"{"cmd":"sleep","id":3}"#;
+        assert_eq!(
+            serde_json::from_str::<Request>(json).unwrap(),
+            Request::Sleep {
+                id: 3,
+                branch: false
+            }
+        );
+        let state = serde_json::to_string(&NodeState::Sleeping).unwrap();
+        assert_eq!(state, r#"{"kind":"sleeping"}"#);
     }
 
     #[test]

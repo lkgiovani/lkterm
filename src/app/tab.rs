@@ -5,6 +5,7 @@ use std::time::Instant;
 use iced_term::Terminal;
 use lkterm_ipc::NodeState;
 
+use crate::data::agent::{Agents, Session};
 use crate::data::launch::{self, Launch};
 use crate::view::sidebar::Marker;
 
@@ -12,6 +13,8 @@ pub(super) struct Tab {
     pub(super) term: Terminal,
     /// Position of the profile in the profile list.
     pub(super) profile: usize,
+    /// What the tab started. A wake takes its variables and its kind.
+    pub(super) launch: Launch,
     /// Name of the program the tab started, without directory.
     program: String,
     /// Title from `lk`. It wins over the title the program sets.
@@ -26,6 +29,15 @@ pub(super) struct Tab {
     pub(super) unread: bool,
     /// Keep the tab after its program ends, so the result can be read.
     pub(super) keep_after_exit: bool,
+    /// The Claude Code sessions in the tab, from the hooks of Claude.
+    pub(super) agents: Agents,
+    /// The session that the tab starts again when it wakes up. It is set
+    /// only while the tab sleeps.
+    pub(super) asleep: Option<Session>,
+    /// The last time something happened in the tab: output, a key, a
+    /// request of `lk`, a report of Claude, or a look of the user. A tab
+    /// sleeps a time after this.
+    pub(super) touched: Instant,
 }
 
 impl Tab {
@@ -43,13 +55,30 @@ impl Tab {
             program: launch::program_name(&launch.program),
             fixed_title,
             first_title: launch.title.clone(),
-            program_title: launch.title,
+            program_title: launch.title.clone(),
+            launch,
             state: NodeState::Running,
             exit_code: None,
             last_output: Instant::now(),
             unread: false,
             keep_after_exit,
+            agents: Agents::default(),
+            asleep: None,
+            touched: Instant::now(),
         }
+    }
+
+    /// The session that a sleep of the tab ends and a wake starts again.
+    /// `None`: the tab cannot sleep now.
+    pub(super) fn resumable(&self) -> Option<&Session> {
+        match self.state {
+            NodeState::Running => self.agents.resumable(),
+            _ => None,
+        }
+    }
+
+    pub(super) fn is_asleep(&self) -> bool {
+        self.state == NodeState::Sleeping
     }
 
     pub(super) fn title(&self) -> &str {
@@ -68,6 +97,7 @@ impl Tab {
         match self.state {
             NodeState::Exited { code: Some(code) } if code != 0 => Marker::Failed,
             NodeState::Exited { .. } => Marker::Done,
+            NodeState::Sleeping => Marker::Sleeping,
             NodeState::Running if self.unread => Marker::Unread,
             NodeState::Running => Marker::Running,
         }

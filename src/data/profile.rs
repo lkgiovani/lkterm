@@ -70,6 +70,7 @@ impl Profile {
                     cwd,
                     title: self.name.clone(),
                     env: BTreeMap::new(),
+                    shell: true,
                 })
             }
             Kind::Wsl { distro } => {
@@ -99,10 +100,65 @@ impl Profile {
                     cwd: None,
                     title,
                     env: BTreeMap::new(),
+                    shell: command.is_empty(),
                 }
             }
         }
     }
+}
+
+/// The program of Claude Code.
+const CLAUDE: &str = "claude";
+
+impl Profile {
+    /// What starts a Claude conversation again in a tab of this profile.
+    /// `session` is a safe id: letters, digits, `-` and `_`. `shell`: the
+    /// tab ran the shell of the profile, and Claude ran in it. The tab then
+    /// gets the shell back when Claude ends.
+    pub fn resume(&self, session: &str, cwd: Option<&str>, shell: bool) -> Launch {
+        if !shell {
+            let claude = [CLAUDE, "--resume", session].map(String::from);
+            return self.launch(&claude, cwd);
+        }
+        let line = format!("{CLAUDE} --resume {session}");
+
+        match &self.kind {
+            Kind::Native { program, args } => {
+                let mut args = args.clone();
+                if is_powershell(program) {
+                    args.extend(["-NoExit".to_string(), "-Command".to_string(), line]);
+                } else {
+                    // `$0` is the shell itself: it stays after Claude.
+                    args.extend(["-c".to_string(), format!("{line}; exec \"$0\"")]);
+                    args.push(program.clone());
+                }
+
+                Launch {
+                    program: program.clone(),
+                    args,
+                    cwd: cwd.map(PathBuf::from),
+                    title: self.name.clone(),
+                    env: BTreeMap::new(),
+                    shell: true,
+                }
+            }
+            Kind::Wsl { .. } => {
+                let script = format!("{line}; exec \"${{SHELL:-sh}}\" -l");
+                let command = ["sh".to_string(), "-c".to_string(), script];
+
+                Launch {
+                    title: self.name.clone(),
+                    shell: true,
+                    ..self.launch(&command, cwd)
+                }
+            }
+        }
+    }
+}
+
+fn is_powershell(program: &str) -> bool {
+    let name = program_name(program);
+    name.eq_ignore_ascii_case("pwsh") || name.eq_ignore_ascii_case("powershell")
 }
 
 /// The profiles of this machine. The first one is the default. The list is
@@ -265,12 +321,54 @@ mod tests {
         assert_eq!(shell.args, ["-NoLogo"]);
         assert_eq!(shell.title, "PowerShell");
         assert_eq!(shell.cwd, None);
+        assert!(shell.shell);
 
         let command = powershell().launch(&strings(&["cargo.exe", "test"]), Some(r"C:\work"));
         assert_eq!(command.program, "cargo.exe");
         assert_eq!(command.args, ["test"]);
         assert_eq!(command.title, "cargo");
         assert_eq!(command.cwd, Some(PathBuf::from(r"C:\work")));
+        assert!(!command.shell);
+    }
+
+    #[test]
+    fn a_tab_of_claude_alone_starts_claude_again_alone() {
+        let launch = ubuntu().resume("s-1", Some("/home/me/code"), false);
+        assert_eq!(
+            launch.args[..4],
+            strings(&["-d", "Ubuntu", "--cd", "/home/me/code"])
+        );
+        assert_eq!(launch.args[9..], strings(&["claude", "--resume", "s-1"]));
+        assert_eq!(launch.title, "claude");
+
+        let launch = powershell().resume("s-1", Some(r"C:\code"), false);
+        assert_eq!(launch.program, "claude");
+        assert_eq!(launch.args, ["--resume", "s-1"]);
+        assert_eq!(launch.cwd, Some(PathBuf::from(r"C:\code")));
+    }
+
+    #[test]
+    fn a_shell_with_claude_in_it_starts_claude_again_in_its_shell() {
+        let launch = powershell().resume("s-1", Some(r"C:\code"), true);
+        assert_eq!(launch.program, "pwsh.exe");
+        assert_eq!(
+            launch.args,
+            ["-NoLogo", "-NoExit", "-Command", "claude --resume s-1"]
+        );
+        assert_eq!(launch.title, "PowerShell");
+
+        let launch = ubuntu().resume("s-1", Some("/home/me/code"), true);
+        assert_eq!(
+            launch.args[9..],
+            strings(&["sh", "-c", r#"claude --resume s-1; exec "${SHELL:-sh}" -l"#])
+        );
+        assert_eq!(launch.title, "Ubuntu");
+
+        let sh = Profile::native("sh", "/bin/sh").resume("s-1", None, true);
+        assert_eq!(
+            sh.args,
+            ["-c", r#"claude --resume s-1; exec "$0""#, "/bin/sh"]
+        );
     }
 
     #[test]

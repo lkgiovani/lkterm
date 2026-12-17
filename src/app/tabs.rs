@@ -31,6 +31,21 @@ impl App {
             .add(parent)
             .ok_or_else(|| "the parent tab does not exist".to_string())?;
 
+        let term = match self.start(id, &launch) {
+            Ok(term) => term,
+            Err(error) => {
+                self.tree.remove(id);
+                return Err(error);
+            }
+        };
+        self.tabs
+            .insert(id, Tab::new(term, profile, launch, title, keep_after_exit));
+
+        Ok(id)
+    }
+
+    /// Starts the program of `launch` in a terminal for the tab `id`.
+    pub(super) fn start(&self, id: NodeId, launch: &Launch) -> Result<Terminal, String> {
         let settings = Settings {
             backend: launch.settings(id),
             font: FontSettings {
@@ -39,13 +54,8 @@ impl App {
             },
             theme: ThemeSettings::new(Box::new(theme::midnight_purple())),
         };
-        let mut term = match Terminal::new(id, settings) {
-            Ok(term) => term,
-            Err(error) => {
-                self.tree.remove(id);
-                return Err(format!("cannot start '{}': {error}", launch.program));
-            }
-        };
+        let mut term = Terminal::new(id, settings)
+            .map_err(|error| format!("cannot start '{}': {error}", launch.program))?;
         // The terminal has its own actions for the shortcut keys: it sends
         // control characters to the shell. Turn those actions off.
         term.handle(iced_term::Command::AddBindings(
@@ -55,10 +65,7 @@ impl App {
             term.resize(layout);
         }
 
-        self.tabs
-            .insert(id, Tab::new(term, profile, launch, title, keep_after_exit));
-
-        Ok(id)
+        Ok(term)
     }
 
     /// Opens the shell of a profile from the window, and shows it. A failure
@@ -105,10 +112,15 @@ impl App {
         if !self.tabs.contains_key(&id) {
             return Task::none();
         }
-        // The tabs that share the screen with it are seen too.
+        // The tabs that share the screen with it are seen too. A sleeping
+        // one wakes up. One that fails keeps its note with the button.
         for shown in self.splits.shown_with(id) {
+            if self.tabs.get(&shown).is_some_and(|tab| tab.is_asleep()) {
+                let _ = self.wake(shown);
+            }
             if let Some(tab) = self.tabs.get_mut(&shown) {
                 tab.unread = false;
+                tab.touched = Instant::now();
             }
         }
         self.active = Some(id);
@@ -181,10 +193,15 @@ impl App {
 
         let mut new_layout = None;
         match &command {
-            BackendCommand::ProcessAlacrittyEvent(AlacrittyEvent::Wakeup) => {
+            // A sleeping tab gets no new output: this is the last of the
+            // program that ended.
+            BackendCommand::ProcessAlacrittyEvent(AlacrittyEvent::Wakeup) if !tab.is_asleep() => {
                 tab.last_output = Instant::now();
+                tab.touched = tab.last_output;
                 tab.unread = !is_shown;
             }
+            // A key of the user.
+            BackendCommand::Write(_) => tab.touched = Instant::now(),
             BackendCommand::ProcessAlacrittyEvent(AlacrittyEvent::ChildExit(code)) => {
                 tab.exit_code = Some(*code);
             }
@@ -193,6 +210,8 @@ impl App {
         }
 
         match tab.term.handle(iced_term::Command::ProxyToBackend(command)) {
+            // The program of a sleeping tab ended on purpose. The tab stays.
+            Action::Shutdown if tab.is_asleep() => {}
             Action::Shutdown => return self.on_exit(id),
             Action::ChangeTitle(title) => tab.retitle(&title),
             Action::ResetTitle => tab.retitle(""),
@@ -231,6 +250,8 @@ impl App {
         tab.state = NodeState::Exited {
             code: tab.exit_code,
         };
+        // Its Claude ended with it.
+        tab.agents.clear();
 
         // A tab with children stays, or the children lose their place in
         // the tree. A tab opened by `lk` stays, so its result can be read.

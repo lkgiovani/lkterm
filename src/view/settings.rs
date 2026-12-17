@@ -4,6 +4,7 @@ use iced::widget::{button, column, container, row, scrollable, space, text};
 use iced::{Alignment, Background, Border, Color, Element, Length};
 
 use crate::app::settings::{Message, Settings, Update};
+use crate::data::prefs::SLEEP_CHOICES;
 use crate::data::profile::Profile;
 use crate::data::update::Version;
 use crate::theme::ui;
@@ -12,11 +13,13 @@ use crate::theme::ui;
 const WIDTH: f32 = 620.0;
 
 /// `default_profile` is the position, in `profiles`, of the profile that a
-/// new tab starts with.
+/// new tab starts with. `sleep_after` is the minutes before a tab with
+/// Claude sleeps, 0 for never.
 pub fn view<'a>(
     settings: &'a Settings,
     profiles: &'a [Profile],
     default_profile: usize,
+    sleep_after: u32,
 ) -> Element<'a, Message> {
     let header = row![
         text("Configurações").size(20),
@@ -28,6 +31,7 @@ pub fn view<'a>(
     let page = column![
         header,
         section("terminal padrão", terminal(profiles, default_profile)),
+        section("abas do claude", sleep(sleep_after)),
         section("versão", version(settings)),
         section("atualização", update(settings)),
         section("desinstalar", uninstall(settings)),
@@ -65,6 +69,43 @@ fn terminal<'a>(profiles: &'a [Profile], default_profile: usize) -> Element<'a, 
     ]
     .spacing(10)
     .into()
+}
+
+/// One button for each time before a tab sleeps. The chosen one is marked.
+fn sleep<'a>(sleep_after: u32) -> Element<'a, Message> {
+    let choices = SLEEP_CHOICES.into_iter().map(|minutes| {
+        let kind = if minutes == sleep_after {
+            Kind::Chosen
+        } else {
+            Kind::Normal
+        };
+
+        action(
+            sleep_label(minutes),
+            kind,
+            Some(Message::SleepAfter(minutes)),
+        )
+    });
+
+    column![
+        note(
+            "Uma aba com o Claude parado e fora da tela dorme depois deste tempo. O programa \
+             da aba fecha e libera a memória. O texto fica. Quando você abre a aba, o Claude \
+             volta na mesma conversa. Clique com o botão direito numa aba para fazer ela \
+             dormir agora."
+        ),
+        row(choices).spacing(8).wrap(),
+    ]
+    .spacing(10)
+    .into()
+}
+
+fn sleep_label(minutes: u32) -> String {
+    match minutes {
+        0 => "Nunca".to_string(),
+        minutes if minutes % 60 == 0 => format!("{} h", minutes / 60),
+        minutes => format!("{minutes} min"),
+    }
 }
 
 fn version<'a>(settings: &'a Settings) -> Element<'a, Message> {
@@ -237,4 +278,16 @@ fn action<'a>(
         })
         .on_press_maybe(message)
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_times_of_sleep_have_short_labels() {
+        let labels: Vec<String> = SLEEP_CHOICES.into_iter().map(sleep_label).collect();
+
+        assert_eq!(labels, ["Nunca", "10 min", "30 min", "1 h", "2 h"]);
+    }
 }

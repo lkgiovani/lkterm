@@ -5,6 +5,7 @@
 
 mod answer;
 mod config;
+mod hook;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -102,6 +103,21 @@ enum Command {
     /// List the profiles a tab can start with, for example PowerShell and
     /// the WSL distributions.
     Profiles,
+    /// End the Claude of a tab to free its memory. The tab keeps its text.
+    /// It starts the same conversation again when the user opens it, or
+    /// with `lk wake`.
+    Sleep {
+        id: NodeId,
+        /// The tabs below it sleep too.
+        #[arg(long)]
+        branch: bool,
+    },
+    /// Start the Claude conversation of a sleeping tab again.
+    Wake { id: NodeId },
+    /// For the hooks of Claude Code: reads the input of the hook and tells
+    /// lkterm what the Claude of this tab does. It prints nothing, and it
+    /// never fails.
+    Hook,
 }
 
 #[derive(Args)]
@@ -277,6 +293,10 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
         println!("{}", own_id()?);
         return Ok(ExitCode::SUCCESS);
     }
+    if let Command::Hook = cli.command {
+        hook::run(cli.socket.or_else(|| var(ENV_SOCKET)), own_id().ok());
+        return Ok(ExitCode::SUCCESS);
+    }
 
     let socket = match cli.socket {
         Some(socket) => socket,
@@ -368,7 +388,13 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             }
             other => return Err(unexpected(&other)),
         },
-        Command::Id => unreachable!("handled before the socket lookup"),
+        Command::Sleep { id, branch } => {
+            ask(Request::Sleep { id, branch })?;
+        }
+        Command::Wake { id } => {
+            ask(Request::Wake { id })?;
+        }
+        Command::Id | Command::Hook => unreachable!("handled before the socket lookup"),
     }
 
     Ok(ExitCode::SUCCESS)
@@ -571,6 +597,7 @@ fn describe(node: &NodeInfo) -> String {
         NodeState::Running => format!("running, idle {}s", node.idle_ms / 1000),
         NodeState::Exited { code: Some(code) } => format!("exited {code}"),
         NodeState::Exited { code: None } => "exited".to_string(),
+        NodeState::Sleeping => "sleeping".to_string(),
     };
     let focus = if node.focused { " *" } else { "" };
 

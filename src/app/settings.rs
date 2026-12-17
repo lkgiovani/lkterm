@@ -57,6 +57,8 @@ pub enum Message {
     Uninstall,
     /// A new tab starts with the profile at this position of the list.
     DefaultProfile(usize),
+    /// A tab with Claude sleeps after this number of minutes. 0: never.
+    SleepAfter(u32),
 }
 
 impl Settings {
@@ -95,6 +97,11 @@ impl App {
                 self.prefs.default_profile = Some(profile.name.clone());
                 self.prefs.save();
             }
+            return Task::none();
+        }
+        if let Message::SleepAfter(minutes) = message {
+            self.prefs.sleep_after = minutes;
+            self.prefs.save();
             return Task::none();
         }
         let settings = &mut self.settings;
@@ -146,7 +153,7 @@ impl App {
             }
             Message::CancelUninstall => settings.confirms_uninstall = false,
             // Done above: it needs more than the page.
-            Message::DefaultProfile(_) => {}
+            Message::DefaultProfile(_) | Message::SleepAfter(_) => {}
             Message::Uninstall => {
                 let Some(install) = &settings.install else {
                     return Task::none();

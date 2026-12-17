@@ -7,6 +7,7 @@ mod icon;
 mod remote;
 pub mod settings;
 mod shortcut;
+mod sleep;
 mod tab;
 mod tabs;
 // The tests start `sh` in the tabs.
@@ -157,6 +158,16 @@ pub enum Message {
     /// The clipboard gave its text. `None`: it has no text.
     Pasted(Option<String>),
     Settings(settings::Message),
+    /// End the Claude of a tab, and keep its text. `branch`: the tabs below
+    /// it too.
+    Sleep {
+        tab: NodeId,
+        branch: bool,
+    },
+    /// Start the Claude conversation of a sleeping tab again.
+    Wake(NodeId),
+    /// The time to look for tabs that waited long enough to sleep.
+    SleepCheck,
     /// The window of the program is on screen.
     WindowOpened(window::Id),
 }
@@ -290,6 +301,7 @@ impl App {
                 | Message::Ipc(_)
                 | Message::Pasted(_)
                 | Message::WindowOpened(_)
+                | Message::SleepCheck
                 | Message::Settings(
                     settings::Message::Checked(_) | settings::Message::Installed(_)
                 )
@@ -457,6 +469,21 @@ impl App {
                 Task::none()
             }
             Message::Settings(message) => self.on_settings(message),
+            Message::Sleep { tab, branch } => {
+                // The menu offers only what can be done. A failure here is
+                // a tab that changed in the meantime.
+                if branch {
+                    let _ = self.sleep_branch(tab);
+                } else {
+                    let _ = self.sleep(tab);
+                }
+                Task::none()
+            }
+            Message::Wake(tab) => self.wake(tab).unwrap_or_else(|_| Task::none()),
+            Message::SleepCheck => {
+                self.sleep_idle(std::time::Instant::now());
+                Task::none()
+            }
             Message::WindowOpened(id) => icon::set(id),
         }
     }
@@ -535,10 +562,13 @@ impl App {
                 Some(group) => self.panes(group, id, inert),
                 None => self.terminal(id, inert),
             },
-            None if self.settings.open => {
-                view::settings::view(&self.settings, &self.profiles, self.default_profile())
-                    .map(Message::Settings)
-            }
+            None if self.settings.open => view::settings::view(
+                &self.settings,
+                &self.profiles,
+                self.default_profile(),
+                self.prefs.sleep_after,
+            )
+            .map(Message::Settings),
             None => welcome::view(&self.profiles),
         };
         // A press beside the tree ends the rename or the move. The area is
@@ -591,6 +621,9 @@ impl App {
             event::listen_with(shortcut::shortcut),
             window::open_events().map(Message::WindowOpened),
         ];
+        if self.prefs.sleep_after().is_some() {
+            events.push(Subscription::run(sleep::ticks));
+        }
         // The cursor leaves the thin edge during a drag. Follow it over the
         // whole window, and only for as long as the drag lasts.
         if self.sidebar_drag.is_some() {
@@ -609,9 +642,15 @@ impl App {
         Subscription::batch(terminals.chain(events))
     }
 
-    /// The terminal of one tab.
+    /// The terminal of one tab. A sleeping tab shows its last text, and a
+    /// note with a button that wakes it up.
     fn terminal(&self, id: NodeId, inert: bool) -> Element<'_, Message> {
         match self.tabs.get(&id) {
+            Some(tab) if tab.is_asleep() => stack![
+                TerminalView::show_inert(&tab.term).map(Message::Terminal),
+                view::asleep::note(id),
+            ]
+            .into(),
             Some(tab) if inert => TerminalView::show_inert(&tab.term).map(Message::Terminal),
             Some(tab) => TerminalView::show(&tab.term).map(Message::Terminal),
             None => space().into(),
@@ -707,6 +746,12 @@ impl App {
                 in_split: self.splits.group_of(id).is_some(),
                 can_go_up: self.tree.can_shift(id, -1),
                 can_go_down: self.tree.can_shift(id, 1),
+                sleep: self.sleep_of(id),
+                branch_can_sleep: self.tree.flatten().into_iter().any(|(other, _)| {
+                    other != id
+                        && self.tree.is_inside(other, id)
+                        && self.sleep_of(other) == menu::Sleep::Can
+                }),
             },
             _ => Target::Tree,
         };
@@ -716,6 +761,16 @@ impl App {
             target,
             page: menu::Page::Main,
         });
+    }
+
+    /// What tab `id` can do about its sleep.
+    fn sleep_of(&self, id: NodeId) -> menu::Sleep {
+        match self.tabs.get(&id) {
+            Some(tab) if tab.is_asleep() => menu::Sleep::Asleep,
+            Some(tab) if tab.resumable().is_some() => menu::Sleep::Can,
+            Some(tab) if tab.state == NodeState::Running && tab.agents.any() => menu::Sleep::Busy,
+            _ => menu::Sleep::Never,
+        }
     }
 
     fn copy(&self) -> Task<Message> {

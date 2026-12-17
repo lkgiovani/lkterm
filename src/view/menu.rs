@@ -66,9 +66,27 @@ pub enum Target {
         can_go_up: bool,
         /// A tab with the same parent is below this one in the tree.
         can_go_down: bool,
+        /// What the tab can do about its sleep.
+        sleep: Sleep,
+        /// A tab below this one can sleep now.
+        branch_can_sleep: bool,
     },
     /// The tree, beside the tabs: new tabs.
     Tree,
+}
+
+/// The sleep of a tab: its program ends to free the memory, and its
+/// Claude conversation starts again when the user opens it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sleep {
+    /// The tab has no Claude session that lkterm knows.
+    Never,
+    /// Its Claude waits for the user: the tab can sleep.
+    Can,
+    /// Its Claude works: the tab cannot sleep now.
+    Busy,
+    /// The tab sleeps.
+    Asleep,
 }
 
 /// One line of the menu.
@@ -132,6 +150,8 @@ fn lines(menu: &Menu, profiles: &[Profile]) -> Vec<Line> {
             in_split,
             can_go_up,
             can_go_down,
+            sleep,
+            branch_can_sleep,
         } => {
             let shift = |step| Message::Shift {
                 tab: Some(id),
@@ -167,6 +187,11 @@ fn lines(menu: &Menu, profiles: &[Profile]) -> Vec<Line> {
                     "",
                     Some(Message::Unsplit(Some(id))),
                 ));
+            }
+            let rest = sleep_items(id, sleep, branch_can_sleep);
+            if !rest.is_empty() {
+                lines.push(Line::Separator);
+                lines.extend(rest);
             }
             lines.push(Line::Separator);
             lines.push(item(
@@ -208,6 +233,28 @@ fn lines(menu: &Menu, profiles: &[Profile]) -> Vec<Line> {
             lines
         }
     }
+}
+
+/// The items for the sleep of tab `id`. A tab without Claude, and without
+/// a tab below it that can sleep, has none.
+fn sleep_items(id: NodeId, sleep: Sleep, branch_can_sleep: bool) -> Vec<Line> {
+    let nap = |branch| Message::Sleep { tab: id, branch };
+    let mut lines = match sleep {
+        Sleep::Never => Vec::new(),
+        Sleep::Can => vec![item("Dormir", "", Some(nap(false)))],
+        Sleep::Busy => vec![item("Dormir", "", None)],
+        Sleep::Asleep => vec![item("Acordar", "", Some(Message::Wake(id)))],
+    };
+    if branch_can_sleep {
+        let label = if sleep == Sleep::Can {
+            "Dormir com as filhas"
+        } else {
+            "Dormir as filhas"
+        };
+        lines.push(item(label, "", Some(nap(true))));
+    }
+
+    lines
 }
 
 /// A new tab at the top level, with the default profile.
@@ -511,6 +558,8 @@ mod tests {
             in_split,
             can_go_up: true,
             can_go_down: false,
+            sleep: Sleep::Never,
+            branch_can_sleep: false,
         }
     }
 
@@ -604,6 +653,8 @@ mod tests {
             in_split: false,
             can_go_up: false,
             can_go_down: false,
+            sleep: Sleep::Never,
+            branch_can_sleep: false,
         };
         let lines = lines(&menu(target), &profiles(&["sh"]));
         let shortcuts: Vec<(&str, &str)> = lines
@@ -738,6 +789,65 @@ mod tests {
         ));
     }
 
+    /// Tab 7, with this sleep.
+    fn sleepy_tab(sleep: Sleep, branch_can_sleep: bool) -> Target {
+        let mut target = other_tab(false, false);
+        if let Target::Tab {
+            sleep: own,
+            branch_can_sleep: branch,
+            ..
+        } = &mut target
+        {
+            *own = sleep;
+            *branch = branch_can_sleep;
+        }
+
+        target
+    }
+
+    /// The items of tab 7 between the place on screen and the title.
+    fn sleep_labels(sleep: Sleep, branch_can_sleep: bool) -> Vec<String> {
+        let target = sleepy_tab(sleep, branch_can_sleep);
+        let all = labels(&lines(&menu(target), &profiles(&["sh"])));
+        let start = all
+            .iter()
+            .position(|label| label.starts_with("Mostrar abaixo"));
+        let end = all.iter().position(|label| label == "Renomear aba");
+
+        all[start.unwrap() + 1..end.unwrap()].to_vec()
+    }
+
+    #[test]
+    fn a_tab_with_claude_can_sleep_and_wake_up_from_its_menu() {
+        assert!(sleep_labels(Sleep::Never, false).is_empty());
+        assert_eq!(sleep_labels(Sleep::Can, false), ["Dormir"]);
+        // Claude works: the tab cannot sleep now.
+        assert_eq!(sleep_labels(Sleep::Busy, false), ["Dormir -"]);
+        assert_eq!(sleep_labels(Sleep::Asleep, false), ["Acordar"]);
+        assert_eq!(
+            sleep_labels(Sleep::Can, true),
+            ["Dormir", "Dormir com as filhas"]
+        );
+        assert_eq!(sleep_labels(Sleep::Never, true), ["Dormir as filhas"]);
+
+        let target = sleepy_tab(Sleep::Asleep, true);
+        let lines = lines(&menu(target), &profiles(&["sh"]));
+        let message = |wanted: &str| {
+            lines.iter().find_map(|line| match line {
+                Line::Item { label, message, .. } if label == wanted => message.clone(),
+                _ => None,
+            })
+        };
+        assert!(matches!(message("Acordar"), Some(Message::Wake(7))));
+        assert!(matches!(
+            message("Dormir as filhas"),
+            Some(Message::Sleep {
+                tab: 7,
+                branch: true
+            })
+        ));
+    }
+
     #[test]
     fn the_close_shortcut_shows_only_for_the_tab_on_screen() {
         let target = Target::Tab {
@@ -748,6 +858,8 @@ mod tests {
             in_split: false,
             can_go_up: false,
             can_go_down: false,
+            sleep: Sleep::Never,
+            branch_can_sleep: false,
         };
         let lines = lines(&menu(target), &profiles(&["sh"]));
 

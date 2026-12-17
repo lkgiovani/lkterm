@@ -4,7 +4,7 @@
 //! message, with a channel for the answer. The application answers here too.
 
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use iced::Task;
 use iced::futures::{SinkExt, Stream};
@@ -73,6 +73,15 @@ fn failure(message: &str) -> Response {
 
 impl App {
     pub(super) fn answer(&mut self, request: Request) -> (Response, Task<Message>) {
+        // A tab that `lk` reads, waits for or types into is in use: it
+        // does not sleep.
+        if let Request::Status { id } | Request::Read { id, .. } | Request::Send { id, .. } =
+            &request
+            && let Some(tab) = self.tabs.get_mut(id)
+        {
+            tab.touched = Instant::now();
+        }
+
         match request {
             Request::Spawn(spawn) => self.spawn(spawn),
             Request::List => {
@@ -103,6 +112,15 @@ impl App {
                 }
                 None => (unknown_tab(id), Task::none()),
             },
+            // The text would go nowhere. Wake the tab up: its Claude
+            // takes a text a few seconds later.
+            Request::Send { id, .. } if self.tabs.get(&id).is_some_and(|tab| tab.is_asleep()) => {
+                let message = format!(
+                    "tab {id} was asleep. It wakes up now: send again when its Claude is ready"
+                );
+                let task = self.wake(id).unwrap_or_else(|_| Task::none());
+                (Response::Error { message }, task)
+            }
             Request::Send { id, text } => match self.tabs.get_mut(&id) {
                 Some(tab) if tab.state != NodeState::Running => {
                     let message = format!("the program of tab {id} ended");
@@ -177,6 +195,15 @@ impl App {
                 let profiles = self.profiles.iter().map(|p| p.name.clone()).collect();
                 (Response::Profiles { profiles }, Task::none())
             }
+            Request::Agent { id, report } => (done(self.on_agent(id, report)), Task::none()),
+            Request::Sleep { id, branch: false } => (done(self.sleep(id)), Task::none()),
+            Request::Sleep { id, branch: true } => {
+                (done(self.sleep_branch(id).map(|_| ())), Task::none())
+            }
+            Request::Wake { id } => match self.wake(id) {
+                Ok(task) => (Response::Done, task),
+                Err(message) => (Response::Error { message }, Task::none()),
+            },
         }
     }
 
@@ -240,6 +267,13 @@ impl App {
                 .and_then(|id| self.tabs.get(&id))
                 .map_or_else(|| self.default_profile(), |tab| tab.profile)),
         }
+    }
+}
+
+fn done(result: Result<(), String>) -> Response {
+    match result {
+        Ok(()) => Response::Done,
+        Err(message) => Response::Error { message },
     }
 }
 

@@ -17,6 +17,8 @@ pub struct Launch {
     pub title: String,
     /// More environment variables for the program.
     pub env: BTreeMap<String, String>,
+    /// The program is the interactive shell of a profile.
+    pub shell: bool,
 }
 
 impl Launch {
@@ -41,6 +43,7 @@ impl Launch {
             cwd,
             title: program_name(program),
             env: BTreeMap::new(),
+            shell: false,
         })
     }
 
