@@ -40,7 +40,7 @@ jobs:
       - name: Zip file
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          $files = "target\release\lkterm.exe", "target\release\lk.exe", "LICENSE", "README.md"
+          $files = "target\release\lkterm.exe", "target\release\lk.exe", "LICENSE"
           Compress-Archive -Path $files -DestinationPath "dist\lkterm-${{ steps.version.outputs.version }}-windows-x64.zip"
       - name: Installer
         run: |
