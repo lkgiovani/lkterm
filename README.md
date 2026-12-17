@@ -35,7 +35,7 @@
 | **Mover e renomear** | Arraste uma aba para outro lugar da árvore: filha de outra aba, antes ou depois dela. Uma aba filha vira aba principal, e uma aba principal vira filha. O título de cada aba é seu para mudar. |
 | **Comando `lk`** | Um programa dentro de uma aba cria, lê, espera e fecha outras abas. Assim um agente, como o Claude Code, roda tarefas em abas filhas e lê o resultado. |
 | **Claude em abas filhas** | `lk claude "tarefa"` abre um Claude Code novo em uma aba filha. `lk ask` conversa com ele e devolve só a resposta, para gastar poucos tokens. Um arquivo dá nome às contas. |
-| **Perfis** | PowerShell e cada distribuição Linux do WSL. Cada perfil tem um número e um atalho. |
+| **Perfis** | PowerShell e cada distribuição Linux do WSL. Cada perfil tem um número e um atalho. Você escolhe nas configurações qual deles abre em uma aba nova. |
 | **Menu do botão direito** | No terminal: copiar, colar, dividir, renomear e fechar. Na barra: nova aba, nova filha, dividir, renomear, mover, subir, descer e fechar a aba clicada. |
 | **Zoom e barra ajustável** | `Ctrl` `+` e `Ctrl` `-` mudam o tamanho de tudo. O mouse muda a largura da barra. O lkterm guarda os dois valores. |
 | **Imagem no Claude Code** | `Alt+V` vai para o programa da aba. O Claude Code cola a imagem copiada com ela. |
@@ -98,7 +98,8 @@ A barra à esquerda mostra a árvore. Cada linha tem o estado, o número e o tí
 | `Ctrl+Shift+M` | Move a aba atual para baixo de outra aba. |
 | `Ctrl+Shift+PgUp` / `Ctrl+Shift+PgDn` | Sobe / desce a aba atual entre as irmãs. |
 
-O botão `×` no topo da barra fecha a aba atual e as filhas.
+No topo da barra, o botão `+` abre uma aba nova com o terminal padrão, e o botão `×` fecha
+a aba atual e as filhas.
 A janela continua aberta quando a última aba fecha. Ela mostra um botão para cada perfil.
 Os atalhos, a barra e o `lk` continuam funcionando. Feche a janela pelo `×` dela.
 
@@ -239,7 +240,7 @@ No terminal:
 | Copiar | Copia a seleção. Fica cinza quando não há seleção. |
 | Colar | Cola o texto da área de transferência. |
 | Dividir à direita / Dividir abaixo | Abre uma filha nova e mostra as duas abas juntas. |
-| Tirar da divisão | Mostra a aba sozinha de novo. Só aparece em uma aba dividida. |
+| Tirar da divisão | Tira a aba da tela. As outras continuam divididas. Só aparece em uma aba dividida. |
 | Renomear aba | Abre o campo do título na barra. |
 | Fechar aba | Fecha a aba atual e todas as filhas. |
 
@@ -249,11 +250,12 @@ Em uma aba da barra:
 
 | Item | Ação |
 | --- | --- |
-| Nova aba `<perfil>` | Nova aba no nível de cima. Há um item para cada perfil. |
-| Nova filha `<perfil>` | Nova aba filha da aba clicada. Há um item para cada perfil. |
+| Nova aba | Nova aba no nível de cima, com o terminal padrão. |
+| Nova filha | Nova aba filha da aba clicada, com o mesmo terminal dela. |
+| Escolher terminal… | Troca os itens do menu por uma lista: Nova aba e Nova filha para cada perfil. "‹ Voltar" mostra o menu de antes. Só aparece quando há mais de um perfil. |
 | Dividir à direita / Dividir abaixo | Na aba atual: abre uma filha nova e mostra as duas juntas. |
 | Mostrar à direita da aba atual / Mostrar abaixo da aba atual | Em outra aba: ela divide a tela com a aba atual. |
-| Tirar da divisão | Mostra a aba sozinha de novo. Só aparece em uma aba dividida. |
+| Tirar da divisão | Tira a aba da divisão. As outras continuam juntas. Só aparece em uma aba dividida. |
 | Renomear aba | Abre o campo do título. |
 | Mover para outra aba… | Depois, clique na aba que vai ser a mãe. |
 | Tornar aba principal | Leva a aba para o nível de cima. Fica cinza em uma aba que já está lá. |
@@ -262,7 +264,7 @@ Em uma aba da barra:
 
 A aba clicada não precisa ser a aba atual. Ela fica destacada enquanto o menu está aberto.
 
-No espaço livre da barra, o menu só tem os itens Nova aba `<perfil>`.
+No espaço livre da barra, o menu só tem os itens Nova aba e Escolher terminal….
 
 `Esc` ou um clique fora fecha o menu. Com o menu aberto, as teclas não vão para o programa.
 O item Colar cola texto. Para uma imagem no Claude Code, use `Alt+V`.
@@ -274,6 +276,11 @@ O item Colar cola texto. Para uma imagem no Claude Code, use `Alt+V`.
 <p align="center">
   <img src="docs/configuracoes.png" width="760" alt="Página de configurações: versão, atualização e desinstalar">
 </p>
+
+**Terminal padrão.** Um botão para cada perfil. O perfil marcado é o de uma aba nova: a
+primeira aba da janela, o botão `+` da barra e `Ctrl+Shift+T`. Uma aba filha abre com o
+terminal da aba mãe. O lkterm guarda a escolha pelo nome do perfil. Se esse perfil sumir,
+por exemplo uma distribuição removida, vale o primeiro da lista.
 
 **Atualização.** "Procurar atualização" pergunta ao GitHub qual é a versão mais nova. Se houver
 uma, "Atualizar" baixa o instalador, confere o SHA-256 dele e instala sem perguntas. A procura
@@ -291,13 +298,20 @@ página de download.
 
 ## Perfis
 
-Um perfil é um tipo de shell. A parte de baixo da barra lista os perfis, com o número de cada um:
+Um perfil é um tipo de terminal. Cada perfil tem um número, na ordem abaixo:
 
-- `PowerShell`, sempre o primeiro. É o perfil padrão.
-- Uma linha para cada distribuição do WSL, com a distribuição padrão primeiro.
+- `PowerShell`, sempre o primeiro.
+- Um perfil para cada distribuição do WSL, com a distribuição padrão primeiro.
   As distribuições internas do Docker Desktop e do Rancher Desktop não aparecem.
 
-Em cada linha, `+` abre uma aba no nível de cima e `↳` abre uma filha da aba atual.
+| Para abrir | Como |
+| --- | --- |
+| Uma aba com o terminal padrão | O botão `+` da barra, `Ctrl+Shift+T`, ou Nova aba no menu. |
+| Uma aba com outro perfil | `Ctrl+Shift+` o número do perfil, ou Escolher terminal… no menu. |
+| Uma filha com o terminal da mãe | `Ctrl+Shift+N`, ou Nova filha no menu. |
+| Uma filha com outro perfil | Escolher terminal… no menu da aba. |
+
+O terminal padrão é o PowerShell, até você escolher outro em [Configurações](#configurações).
 
 A lista vem do registro do Windows (`HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss`),
 lida quando o lkterm abre. Uma aba de WSL roda `wsl.exe -d <distribuição> --cd ~`.
