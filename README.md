@@ -1,21 +1,45 @@
-# lkterm
+<p align="center">
+  <img src="assets/icon.png" width="96" alt="">
+</p>
 
-Emulador de terminal pessoal para Windows, escrito em Rust.
+<h1 align="center">lkterm</h1>
 
-Fiz este terminal para o meu gosto e para o meu jeito de trabalhar. O tema, a fonte, os atalhos
-e as abas em árvore são escolhas minhas. Ele não tenta atender todo mundo.
+<p align="center">
+  Terminal para Windows com <b>abas em árvore</b>, escrito em Rust.<br>
+  Uma aba abre abas filhas, e o comando <code>lk</code> deixa um programa controlar as outras abas.
+</p>
 
-Qualquer pessoa pode copiar, mudar e usar este código como quiser. A licença é MIT.
+<p align="center">
+  <a href="https://github.com/lkgiovani/lkterm/releases/latest"><img src="https://img.shields.io/github/v/release/lkgiovani/lkterm?label=download&color=db0069" alt="Download"></a>
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-130b1e" alt="Windows 10 e 11">
+  <img src="https://img.shields.io/badge/Rust-iced-130b1e" alt="Rust com iced">
+  <img src="https://img.shields.io/badge/licen%C3%A7a-MIT-130b1e" alt="Licença MIT">
+</p>
 
-- Interface: [iced](https://github.com/iced-rs/iced), sem webview.
-- Emulação de terminal e PTY (ConPTY): [alacritty_terminal](https://github.com/alacritty/alacritty).
-- Widget de terminal: fork local do `iced_term` em `vendor/iced_term`. Veja o README de lá.
-- Perfis: PowerShell e cada distribuição Linux do WSL, por exemplo Ubuntu.
-- Perfil padrão: PowerShell 7 (`pwsh.exe`). Sem ele, Windows PowerShell.
-- Tema: cores do tema "Midnight Purple 2077" do VS Code.
-- Fonte: FiraCode Nerd Font, com ligaduras. A fonte precisa estar instalada no Windows.
-- Abas em árvore: uma aba pode abrir abas filhas, e as filhas também.
-- Comando `lk`: um programa dentro de uma aba cria, lê e controla outras abas.
+<p align="center">
+  <img src="docs/arvore.png" width="860" alt="Janela do lkterm: a árvore de abas à esquerda e o PowerShell à direita">
+</p>
+
+> [!NOTE]
+> Fiz este terminal para o meu gosto e para o meu jeito de trabalhar. O tema, a fonte, os atalhos
+> e as abas em árvore são escolhas minhas. Ele não tenta atender todo mundo.
+>
+> Qualquer pessoa pode copiar, mudar e usar este código como quiser. A licença é MIT.
+
+## Funções
+
+| | |
+|---|---|
+| **Abas em árvore** | Uma aba abre abas filhas, e as filhas também. A barra mostra a árvore e o estado de cada aba: rodando, com saída nova, terminou bem ou terminou com erro. |
+| **Comando `lk`** | Um programa dentro de uma aba cria, lê, espera e fecha outras abas. Assim um agente, como o Claude Code, roda tarefas em abas filhas e lê o resultado. |
+| **Perfis** | PowerShell e cada distribuição Linux do WSL. Cada perfil tem um número e um atalho. |
+| **Menu do botão direito** | No terminal: copiar, colar e fechar. Na barra: nova aba, nova filha e fechar a aba clicada. |
+| **Zoom e barra ajustável** | `Ctrl` `+` e `Ctrl` `-` mudam o tamanho de tudo. O mouse muda a largura da barra. O lkterm guarda os dois valores. |
+| **Imagem no Claude Code** | `Alt+V` vai para o programa da aba. O Claude Code cola a imagem copiada com ela. |
+| **Atualização** | A página de configurações procura a versão nova, confere o SHA-256 do instalador e instala. As janelas abertas não fecham. |
+| **Instalador** | Instala só para o seu usuário, sem pedir administrador. A desinstalação fica na página de configurações e no Windows. |
+| **Sem webview** | Interface nativa com [iced](https://github.com/iced-rs/iced). O renderizador padrão é por software e usa menos memória que o de GPU. |
+| **Tema e fonte** | Cores do tema "Midnight Purple 2077" do VS Code e FiraCode Nerd Font, com ligaduras. |
 
 ## Instalar
 
@@ -105,6 +129,10 @@ O próprio Claude Code lê a imagem da área de transferência. O lkterm só ent
 
 O menu muda com o lugar do clique.
 
+<p align="center">
+  <img src="docs/menu.png" width="560" alt="Menu do botão direito em uma aba da barra">
+</p>
+
 No terminal:
 
 | Item | Ação |
@@ -131,6 +159,10 @@ O item Colar cola texto. Para uma imagem no Claude Code, use `Alt+V`.
 ## Configurações
 
 `Ctrl+,` ou a linha "configurações" no fim da barra abre a página. `Esc` volta para a aba.
+
+<p align="center">
+  <img src="docs/configuracoes.png" width="760" alt="Página de configurações: versão, atualização e desinstalar">
+</p>
 
 **Atualização.** "Procurar atualização" pergunta ao GitHub qual é a versão mais nova. Se houver
 uma, "Atualizar" baixa o instalador, confere o SHA-256 dele e instala sem perguntas. A procura
@@ -225,6 +257,15 @@ Como funciona: a janela escuta em um canal local (named pipe no Windows) com o n
 `lkterm-<pid>`. Cada aba recebe `LKTERM_SOCKET` (o nome do canal) e `LKTERM_ID` (o número
 da aba). Cada pedido é uma linha de JSON, e a resposta também. O protocolo está em `crates/lkterm_ipc`.
 
+## Como é feito
+
+- Interface: [iced](https://github.com/iced-rs/iced), sem webview.
+- Emulação de terminal e PTY (ConPTY): [alacritty_terminal](https://github.com/alacritty/alacritty).
+- Widget de terminal: fork local do `iced_term` em `vendor/iced_term`. Veja o README de lá.
+- Perfil padrão: PowerShell 7 (`pwsh.exe`). Sem ele, Windows PowerShell.
+- Fonte: FiraCode Nerd Font. A fonte precisa estar instalada no Windows.
+- Atualização: HTTPS dentro do programa, com `ureq` e `rustls`. Instalador feito com Inno Setup.
+
 ## Desenvolvimento
 
 O código fica no WSL. O build para Windows também roda no WSL, e o `.exe` abre no Windows.
@@ -271,10 +312,19 @@ desinstala na máquina do GitHub.
 O instalador usa o [Inno Setup](https://jrsoftware.org/isinfo.php). Para montar à mão no
 Windows: `iscc /DAppVersion=0.2.0 installer\lkterm.iss`.
 
+### Ícone
+
+Os desenhos são `assets/icon.svg` e `assets/icon-small.svg`. O segundo é para os tamanhos
+pequenos: só o logo, maior. Depois de mudar um deles, rode `scripts/icon.sh`. Ele grava
+`assets/icon.png` e `assets/icon.ico`, e precisa do `resvg` (`cargo install resvg`).
+
+O `build.rs` põe o ícone dentro do `lkterm.exe`. A janela pega o ícone de lá.
+
 Estrutura:
 
 ```
 Cargo.toml            workspace, versões em comum e o pacote da janela
+build.rs              põe o ícone no lkterm.exe
 src/                  a janela (binário lkterm)
   main.rs             ponto de entrada
   app.rs              estado, mensagens e o que a janela mostra
@@ -283,6 +333,7 @@ src/                  a janela (binário lkterm)
   app/shortcut.rs     atalhos de teclado
   app/remote.rs       pedidos do comando lk
   app/settings.rs     página de configurações: atualizar e desinstalar
+  app/icon.rs         ícone da janela
   data/               dados e regras, sem desenho
     tree.rs           a árvore de abas
     profile.rs        perfis e distribuições do WSL
@@ -304,9 +355,12 @@ crates/               pacotes próprios; a pasta tem o nome do pacote
 vendor/               código de terceiros com mudanças
   iced_term/          fork do widget de terminal
   iced_tiny_skia/     renderizador do iced com uma correção
+assets/               ícone: desenhos, .png, .ico e o arquivo de recursos do Windows
+docs/                 imagens deste README
 installer/            instalador para Windows (Inno Setup) e o teste dele
 scripts/win.sh        build e instalação para desenvolvimento
 scripts/release.sh    prepara uma versão
+scripts/icon.sh       desenha os arquivos do ícone
 .github/workflows/    ci, package (build e instalador) e release
 ```
 
