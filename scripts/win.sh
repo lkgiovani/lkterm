@@ -23,6 +23,9 @@ if [[ ! -x "$LINKER" ]]; then
   exit 1
 fi
 export CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER="$LINKER"
+# One dependency (ring, for HTTPS) has parts in C. Its build looks for the
+# C compiler of the target on the PATH.
+export PATH="$LLVM_MINGW/bin:$PATH"
 
 profile=debug
 cargo_args=()
