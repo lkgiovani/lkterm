@@ -89,12 +89,19 @@ impl App {
         self.select(tab)
     }
 
-    /// Shows `tab` alone again. The other tabs of its split stay together.
+    /// Takes `tab` out of its split. The other tabs of the split stay
+    /// together, and they stay on screen when they are there: the tab
+    /// that was taken out is the one that leaves the screen.
     pub(super) fn unsplit(&mut self, tab: Option<NodeId>) -> Task<Message> {
-        if let Some(tab) = tab
-            && self.splits.undock(tab)
-        {
-            self.fit_alone();
+        let Some(beside) = tab.and_then(|tab| self.splits.undock(tab)) else {
+            return self.focus_active();
+        };
+        self.fit_alone();
+
+        // The tab that left had the keys. The tab that got its place takes
+        // them, so the rest of the split is what the user sees.
+        if self.active == tab {
+            return self.select(beside);
         }
 
         self.focus_active()

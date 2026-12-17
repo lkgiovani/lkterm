@@ -663,12 +663,13 @@ fn the_menu_of_the_terminal_splits_the_screen_with_a_new_child() {
     window.press_at(window.in_terminal(0.75, 0.5), mouse::Button::Right);
     assert_eq!(window.app.active, Some(2));
     window.click("Tirar da divisão");
-    assert_eq!(window.on_screen(), [2]);
-    assert_eq!(window.keys(), [Keys::Terminal(2)]);
-
-    window.click("um");
+    // That tab leaves the screen. The other two stay there together.
     assert_eq!(window.on_screen(), [1, 3]);
     assert_eq!(window.keys(), [Keys::Terminal(1)]);
+
+    window.ask(Message::Select(2));
+    assert_eq!(window.on_screen(), [2]);
+    assert_eq!(window.keys(), [Keys::Terminal(2)]);
 }
 
 #[test]
@@ -1093,6 +1094,53 @@ fn a_tab_goes_to_any_side_of_any_tab_of_a_split() {
     window.click("um");
     assert_eq!(window.on_screen(), [1]);
     assert!(window.have_size(&[1], full));
+}
+
+#[test]
+fn a_tab_taken_out_of_a_split_leaves_the_screen() {
+    let mut window = Window::with_tabs(&["um", "dois", "três"]);
+    let full = window.sizes[&1];
+    // Tab 1 at the left. At the right, tab 2 above tab 3.
+    window.drag_to_screen("dois", 1, 0.9, 0.5);
+    window.drag_to_screen("três", 2, 0.5, 0.9);
+    assert_eq!(window.on_screen(), [1, 2, 3]);
+    assert_eq!(window.app.active, Some(3));
+
+    // The tab with the keys leaves. The rest of the split stays on screen,
+    // and the tab that got its place takes the keys.
+    window.ask(Message::Unsplit(None));
+    assert_eq!(window.on_screen(), [1, 2]);
+    assert_eq!(window.app.active, Some(2));
+    assert_eq!(window.keys(), [Keys::Terminal(2)]);
+    let half = window.sizes[&1];
+    assert!(window.have_size(&[2], half));
+    // The tab that left is still open, and it is alone.
+    assert_eq!(window.tree(), [(1, 0), (2, 0), (3, 0)]);
+    assert!(window.app.splits.group_of(3).is_none());
+
+    // Another tab of the split leaves, from the menu of the tree. The tab
+    // with the keys keeps them, and it has all of the screen now.
+    window.right_click("um");
+    window.click("Tirar da divisão");
+    assert_eq!(window.on_screen(), [2]);
+    assert_eq!(window.keys(), [Keys::Terminal(2)]);
+    assert!(window.have_size(&[2], full));
+
+    // A split of two: the tab that stays is the one on screen.
+    window.drag_to_screen("um", 2, 0.1, 0.5);
+    assert_eq!(window.app.active, Some(1));
+    window.ask(Message::Unsplit(None));
+    assert_eq!(window.on_screen(), [2]);
+    assert_eq!(window.keys(), [Keys::Terminal(2)]);
+    assert!(window.have_size(&[2], full));
+
+    // A press on a tab that left shows it alone, with all of the screen.
+    for (title, id) in [("um", 1), ("três", 3)] {
+        window.click(title);
+        assert_eq!(window.on_screen(), [id]);
+        assert_eq!(window.keys(), [Keys::Terminal(id)]);
+        assert!(window.have_size(&[id], full));
+    }
 }
 
 #[test]

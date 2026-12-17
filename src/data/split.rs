@@ -99,19 +99,20 @@ impl Splits {
     }
 
     /// Takes `tab` out of its group. A group with one tab left is no group
-    /// any more. Returns false when the tab had no group.
-    pub fn undock(&mut self, tab: NodeId) -> bool {
-        let Some((index, pane)) = self.find(tab) else {
-            return false;
-        };
+    /// any more. Returns the tab that got the place of `tab` on screen.
+    /// `None`: the tab had no group.
+    pub fn undock(&mut self, tab: NodeId) -> Option<NodeId> {
+        let (index, pane) = self.find(tab)?;
 
-        let group = &mut self.groups[index];
-        group.panes.close(pane);
-        if group.panes.len() < 2 {
+        let panes = &mut self.groups[index].panes;
+        let beside = panes
+            .close(pane)
+            .and_then(|(_, beside)| panes.get(beside).copied());
+        if panes.len() < 2 {
             self.groups.remove(index);
         }
 
-        true
+        beside
     }
 
     /// The user moved the line between two panes of the group with `key`.
@@ -183,11 +184,13 @@ mod tests {
         splits.dock(2, 1, Side::Right);
         splits.dock(3, 1, Side::Below);
 
-        assert!(splits.undock(2));
+        // Tab 1 is at the left, above tab 3. Tab 2 is at the right. The
+        // tab that gets the place of a tab is the first one beside it.
+        assert_eq!(splits.undock(2), Some(1));
         assert_eq!(splits.shown_with(1), [1, 3]);
-        assert!(splits.undock(1));
+        assert_eq!(splits.undock(1), Some(3));
         assert!(splits.group_of(3).is_none());
-        assert!(!splits.undock(3));
+        assert_eq!(splits.undock(3), None);
     }
 
     #[test]
