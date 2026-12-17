@@ -208,6 +208,8 @@ struct Place {
 enum SplitSide {
     Right,
     Below,
+    Left,
+    Above,
 }
 
 impl From<SplitSide> for Side {
@@ -215,6 +217,8 @@ impl From<SplitSide> for Side {
         match side {
             SplitSide::Right => Side::Right,
             SplitSide::Below => Side::Below,
+            SplitSide::Left => Side::Left,
+            SplitSide::Above => Side::Above,
         }
     }
 }
@@ -754,9 +758,17 @@ mod tests {
         };
         assert!(matches!(args.place.split, Some(SplitSide::Right)));
 
+        for (name, side) in [("left", Side::Left), ("above", Side::Above)] {
+            let cli = Cli::parse_from(["lk", "spawn", "--split", name]);
+            let Command::Spawn(args) = cli.command else {
+                panic!("expected spawn");
+            };
+            assert_eq!(args.place.split.map(Side::from), Some(side));
+        }
+
         // A tab at the top level has no parent to share the screen with.
         assert!(Cli::try_parse_from(["lk", "spawn", "--root", "--split", "right"]).is_err());
-        assert!(Cli::try_parse_from(["lk", "spawn", "--split", "left"]).is_err());
+        assert!(Cli::try_parse_from(["lk", "spawn", "--split", "middle"]).is_err());
     }
 
     #[test]

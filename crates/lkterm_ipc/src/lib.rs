@@ -85,6 +85,8 @@ pub struct Spawn {
 pub enum Side {
     Right,
     Below,
+    Left,
+    Above,
 }
 
 /// A place for a tab in the tree.

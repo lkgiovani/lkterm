@@ -63,13 +63,25 @@ impl Splits {
                 (self.groups.len() - 1, pane)
             }
         };
-        let axis = match side {
+        let (axis, first) = match side {
             // The axis is the one of the line between the two panes.
-            Side::Right => Axis::Vertical,
-            Side::Below => Axis::Horizontal,
+            Side::Right => (Axis::Vertical, false),
+            Side::Left => (Axis::Vertical, true),
+            Side::Below => (Axis::Horizontal, false),
+            Side::Above => (Axis::Horizontal, true),
         };
 
-        self.groups[index].panes.split(axis, pane, tab).is_some()
+        let panes = &mut self.groups[index].panes;
+        let Some((new, _)) = panes.split(axis, pane, tab) else {
+            return false;
+        };
+        // A new pane is at the right or below. For the other two sides, the
+        // two panes change places.
+        if first {
+            panes.swap(pane, new);
+        }
+
+        true
     }
 
     /// Takes `tab` out of its group. A group with one tab left is no group
@@ -162,6 +174,33 @@ mod tests {
         assert!(splits.undock(1));
         assert!(splits.group_of(3).is_none());
         assert!(!splits.undock(3));
+    }
+
+    #[test]
+    fn a_tab_goes_to_each_of_the_four_sides() {
+        // The corners of the new tab and of the other one, in a square
+        // with sides of 100.
+        for (side, new, other) in [
+            (Side::Right, (50.0, 0.0), (0.0, 0.0)),
+            (Side::Left, (0.0, 0.0), (50.0, 0.0)),
+            (Side::Below, (0.0, 50.0), (0.0, 0.0)),
+            (Side::Above, (0.0, 0.0), (0.0, 50.0)),
+        ] {
+            let mut splits = Splits::default();
+            assert!(splits.dock(2, 1, side));
+
+            let panes = &splits.group_of(1).unwrap().panes;
+            let places = panes
+                .layout()
+                .pane_regions(0.0, 0.0, iced::Size::new(100.0, 100.0));
+            let corner = |tab| {
+                let (pane, _) = panes.iter().find(|&(_, &shown)| shown == tab)?;
+
+                places.get(pane).map(|place| (place.x, place.y))
+            };
+            assert_eq!(corner(2), Some(new), "{side:?}");
+            assert_eq!(corner(1), Some(other), "{side:?}");
+        }
     }
 
     #[test]
