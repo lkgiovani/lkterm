@@ -111,9 +111,13 @@ pub fn view<'a>(
         .extend(launchers)
         .padding(iced::padding::bottom(6));
 
-    let panel = column![header]
-        .push(moving.map(move_hint))
-        .push(scrollable(tabs).height(Length::Fill));
+    // The part of the tree below the last line is a place too: a tab that
+    // the user lets go there goes to the end of the top level.
+    let mut tabs = drag_area(scrollable(tabs).height(Length::Fill));
+    if dragged.is_some() {
+        tabs = tabs.on_over(|zone| Message::DragOverTree(zone.is_some()));
+    }
+    let panel = column![header].push(moving.map(move_hint)).push(tabs);
     let panel = column![
         panel.height(Length::Fill),
         line(ui::BORDER).width(Length::Fill).height(1),

@@ -5,7 +5,7 @@ use iced::Task;
 use iced::widget::{operation, pane_grid};
 use iced_term::TerminalView;
 
-use super::{App, Drag, Message, Rename};
+use super::{App, Landing, Message, Rename};
 use crate::data::split::Side;
 use crate::data::tree::NodeId;
 use crate::view::sidebar;
@@ -176,8 +176,6 @@ impl App {
         };
 
         match zone {
-            // A tab does not go into its own branch.
-            Some(_) if self.tree.is_inside(over, drag.tab) => drag.over = None,
             Some(zone) => drag.over = Some((over, zone)),
             // The mouse can be over another tab already. That tab told so
             // before this one, when it is higher in the tree.
@@ -186,21 +184,37 @@ impl App {
         }
     }
 
+    /// Where the dragged tab goes when the user lets go now. `None`: it
+    /// stays where it is.
+    pub(super) fn landing(&self) -> Option<Landing> {
+        let drag = self.drag.as_ref()?;
+
+        match drag.over {
+            // A tab does not go into its own branch. Its own lines are not
+            // the free part of the tree: a drop there is no move at all.
+            Some((over, _)) if self.tree.is_inside(over, drag.tab) => None,
+            Some((over, zone)) => Some(Landing::Line(over, zone)),
+            None if drag.over_tree => Some(Landing::End),
+            None => None,
+        }
+    }
+
     /// The user let go of the dragged tab. It goes to the place under the
     /// mouse. Without a place, nothing moves.
     pub(super) fn drag_end(&mut self) -> Task<Message> {
-        if let Some(Drag {
-            tab,
-            over: Some((other, zone)),
-        }) = self.drag.take()
-        {
-            match zone {
-                Zone::Above => self.tree.move_beside(tab, other, false),
-                Zone::Inside => self.tree.move_to(tab, Some(other)),
+        let landing = self.landing();
+        if let (Some(drag), Some(landing)) = (self.drag.take(), landing) {
+            let tab = drag.tab;
+            match landing {
+                Landing::Line(other, Zone::Above) => self.tree.move_beside(tab, other, false),
+                Landing::Line(other, Zone::Inside) => self.tree.move_to(tab, Some(other)),
                 // Right below a tab with children is the place of its
                 // first child.
-                Zone::Below if self.tree.has_children(other) => self.tree.move_first(tab, other),
-                Zone::Below => self.tree.move_beside(tab, other, true),
+                Landing::Line(other, Zone::Below) if self.tree.has_children(other) => {
+                    self.tree.move_first(tab, other)
+                }
+                Landing::Line(other, Zone::Below) => self.tree.move_beside(tab, other, true),
+                Landing::End => self.tree.move_to(tab, None),
             };
         }
 

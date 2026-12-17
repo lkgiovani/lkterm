@@ -125,10 +125,12 @@ onde a aba vai ficar:
 | No meio de uma aba | Moldura em volta dela | A aba arrastada vira a última filha dela. |
 | Na borda de cima de uma aba | Linha acima dela | A aba arrastada fica logo antes dela, com a mesma mãe. |
 | Na borda de baixo de uma aba | Linha abaixo dela | A aba arrastada fica logo depois dela. Se ela tem filhas, a aba arrastada vira a primeira filha. |
+| No espaço livre abaixo das abas | Linha no fim da lista | A aba arrastada vira a última aba principal. |
 
-- Para levar uma filha ao nível de cima, solte na borda de uma aba principal.
+- Para tirar uma filha da mãe, solte no espaço livre abaixo das abas. Ela vira aba principal,
+  no fim. Para escolher o lugar, solte na borda de uma aba principal.
 - Uma aba não entra no próprio ramo: sobre ela e sobre as filhas dela não aparece marca.
-- `Esc` cancela. Soltar fora das abas também não muda nada.
+- `Esc` cancela. Soltar fora da barra também não muda nada.
 - Um clique sem arrastar continua selecionando a aba.
 
 **Subir e descer.** `Ctrl+Shift+PgUp` e `Ctrl+Shift+PgDn`, ou os itens Mover para cima e

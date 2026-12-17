@@ -69,7 +69,8 @@ impl Tree {
     }
 
     /// Puts `id`, with all nodes below it, below `parent`, or at the top
-    /// level for `None`. It goes after the nodes that are already there.
+    /// level for `None`. It goes after the nodes that are already there,
+    /// also when it has that parent already.
     ///
     /// A node cannot go below a node of its own branch. So when `parent` is
     /// somewhere below `id`, `parent` takes the place of `id` first, and
@@ -77,7 +78,11 @@ impl Tree {
     ///
     /// Returns false when nothing changed.
     pub fn move_to(&mut self, id: NodeId, parent: Option<NodeId>) -> bool {
-        if !self.contains(id) || parent == Some(id) || self.parent(id) == parent {
+        if !self.contains(id) || parent == Some(id) {
+            return false;
+        }
+        // The node is there already, after the other ones.
+        if self.parent(id) == parent && self.children(parent).last() == Some(&id) {
             return false;
         }
 
@@ -382,12 +387,22 @@ mod tests {
         let mut tree = sample();
         let before = tree.flatten();
 
-        assert!(!tree.move_to(2, Some(1)));
-        assert!(!tree.move_to(1, None));
+        assert!(!tree.move_to(3, Some(1)));
+        assert!(!tree.move_to(5, None));
         assert!(!tree.move_to(2, Some(2)));
         assert!(!tree.move_to(2, Some(99)));
         assert!(!tree.move_to(99, None));
         assert_eq!(tree.flatten(), before);
+    }
+
+    #[test]
+    fn a_node_with_the_same_parent_goes_after_its_siblings() {
+        let mut tree = sample();
+        assert!(tree.move_to(2, Some(1)));
+        assert_eq!(tree.flatten(), [(1, 0), (3, 1), (2, 1), (4, 2), (5, 0)]);
+
+        assert!(tree.move_to(1, None));
+        assert_eq!(tree.flatten(), [(5, 0), (1, 0), (3, 1), (2, 1), (4, 2)]);
     }
 
     #[test]

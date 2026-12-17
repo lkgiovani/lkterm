@@ -289,9 +289,14 @@ impl Window {
         self.let_go();
     }
 
-    /// The tab under the mouse during a drag, and the part of it.
-    fn drop_place(&self) -> Option<(NodeId, Zone)> {
-        self.app.drag.as_ref().and_then(|drag| drag.over)
+    /// A point of the tree below its last line.
+    fn below_the_tabs(&self) -> Point {
+        Point::new(self.app.prefs.sidebar_width / 2.0, self.size.height * 0.6)
+    }
+
+    /// Where the dragged tab goes when the user lets go now.
+    fn drop_place(&self) -> Option<Landing> {
+        self.app.landing()
     }
 
     /// Presses a key and lets it go.
@@ -901,17 +906,26 @@ fn the_tree_follows_the_mouse_during_a_drag() {
 
     let middle = window.in_line("um", 0.5);
     window.point_at(middle);
-    assert_eq!(window.drop_place(), Some((1, Zone::Inside)));
+    assert_eq!(window.drop_place(), Some(Landing::Line(1, Zone::Inside)));
     window.picture("drag-inside");
 
     // From a tab to the tab above it, and to the tab below it.
     let edge = window.in_line("dois", 0.1);
     window.point_at(edge);
-    assert_eq!(window.drop_place(), Some((2, Zone::Above)));
+    assert_eq!(window.drop_place(), Some(Landing::Line(2, Zone::Above)));
     window.picture("drag-above");
     let edge = window.in_line("um", 0.9);
     window.point_at(edge);
-    assert_eq!(window.drop_place(), Some((1, Zone::Below)));
+    assert_eq!(window.drop_place(), Some(Landing::Line(1, Zone::Below)));
+
+    // Below the last line: the end of the top level.
+    window.point_at(window.below_the_tabs());
+    assert_eq!(window.drop_place(), Some(Landing::End));
+    window.picture("drag-end");
+    // Back on the dragged tab itself: no place.
+    let own = window.in_line("três", 0.5);
+    window.point_at(own);
+    assert_eq!(window.drop_place(), None);
 
     // The mouse leaves the tree. A drop there moves nothing.
     window.point_at(window.in_terminal(0.5, 0.5));
@@ -920,6 +934,34 @@ fn the_tree_follows_the_mouse_during_a_drag() {
     assert!(window.app.drag.is_none());
     assert_eq!(window.tree(), [(1, 0), (2, 0), (3, 0)]);
     assert_eq!(window.keys(), [Keys::Terminal(1)]);
+}
+
+#[test]
+fn a_tab_dropped_below_the_tabs_goes_to_the_end_of_the_top_level() {
+    let mut window = Window::with_tabs(&["um", "outra"]);
+    let child = window.open(Some(1), "dois");
+    window.open(Some(child), "três");
+    assert_eq!(window.tree(), [(1, 0), (3, 1), (4, 2), (2, 0)]);
+
+    // A child leaves its parent. The tab below it goes with it.
+    window.grab("dois");
+    window.point_at(window.below_the_tabs());
+    window.let_go();
+    assert_eq!(window.tree(), [(1, 0), (2, 0), (3, 0), (4, 1)]);
+    assert!(window.app.drag.is_none());
+    assert_eq!(window.keys(), [Keys::Terminal(1)]);
+
+    // A tab of the top level goes after the other ones.
+    window.grab("um");
+    window.point_at(window.below_the_tabs());
+    window.let_go();
+    assert_eq!(window.tree(), [(2, 0), (3, 0), (4, 1), (1, 0)]);
+
+    // The last tab of the top level is there already.
+    window.grab("um");
+    window.point_at(window.below_the_tabs());
+    window.let_go();
+    assert_eq!(window.tree(), [(2, 0), (3, 0), (4, 1), (1, 0)]);
 }
 
 #[test]
@@ -981,7 +1023,7 @@ fn escape_ends_a_drag() {
     window.grab("dois");
     let place = window.in_line("um", 0.5);
     window.point_at(place);
-    assert_eq!(window.drop_place(), Some((1, Zone::Inside)));
+    assert_eq!(window.drop_place(), Some(Landing::Line(1, Zone::Inside)));
 
     window.ask(Message::Cancel);
     assert!(window.app.drag.is_none());

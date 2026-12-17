@@ -120,6 +120,8 @@ pub enum Message {
         tab: NodeId,
         zone: Option<Zone>,
     },
+    /// During a drag, the mouse came over the tree, or left it.
+    DragOverTree(bool),
     /// The user let go of the dragged tab.
     DragEnd,
     /// Leave the field for the title, the move of a tab, or a drag.
@@ -181,9 +183,20 @@ pub struct App {
 /// A tab on its way to another place of the tree.
 struct Drag {
     tab: NodeId,
-    /// The tab under the mouse and the part of it. A drop there has an
-    /// effect.
+    /// The line of the tree under the mouse: its tab, and the part of it.
     over: Option<(NodeId, Zone)>,
+    /// The mouse is over the tree: on a line, or on the free part below
+    /// the lines.
+    over_tree: bool,
+}
+
+/// Where a dragged tab goes when the user lets go of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Landing {
+    /// On a part of the line of this tab.
+    Line(NodeId, Zone),
+    /// On the free part of the tree: the end of the top level.
+    End,
 }
 
 /// A new title for a tab, before the user accepts it.
@@ -277,7 +290,11 @@ impl App {
             if !matches!(message, Message::Select(_)) {
                 self.moving = None;
             }
-            if !matches!(message, Message::DragOver { .. } | Message::DragEnd) {
+            let drags = matches!(
+                message,
+                Message::DragOver { .. } | Message::DragOverTree(_) | Message::DragEnd
+            );
+            if !drags {
                 self.drag = None;
             }
         }
@@ -340,11 +357,21 @@ impl App {
             Message::MoveTo { tab, parent } => self.move_to(tab, parent),
             Message::Shift { tab, step } => self.shift(tab.or(self.active), step),
             Message::DragStart(tab) => {
-                self.drag = self.tree.contains(tab).then_some(Drag { tab, over: None });
+                self.drag = self.tree.contains(tab).then_some(Drag {
+                    tab,
+                    over: None,
+                    over_tree: false,
+                });
                 Task::none()
             }
             Message::DragOver { tab, zone } => {
                 self.drag_over(tab, zone);
+                Task::none()
+            }
+            Message::DragOverTree(over) => {
+                if let Some(drag) = &mut self.drag {
+                    drag.over_tree = over;
+                }
                 Task::none()
             }
             Message::DragEnd => self.drag_end(),
@@ -416,24 +443,30 @@ impl App {
             .map(|id| self.splits.shown_with(id))
             .unwrap_or_default();
         let dragged = self.drag.as_ref().map(|drag| drag.tab);
-        let drop = self.drag.as_ref().and_then(|drag| drag.over);
-        let entries = self
-            .tree
-            .flatten()
+        let landing = self.landing();
+        let order = self.tree.flatten();
+        let last = order.last().map(|&(id, _)| id);
+        let entries = order
             .into_iter()
             .filter_map(|(id, depth)| {
                 let tab = self.tabs.get(&id)?;
                 let active = self.active == Some(id);
                 let rename = self.rename.as_ref().filter(|rename| rename.id == id);
-                let drop = drop
-                    .filter(|&(over, _)| over == id)
-                    .map(|(_, zone)| DropMark {
+                let drop = match landing {
+                    Some(Landing::Line(over, zone)) if over == id => Some(DropMark {
                         zone,
                         // Right below a tab with children is the place of
                         // its first child.
                         depth: depth
                             + usize::from(zone == Zone::Below && self.tree.has_children(id)),
-                    });
+                    }),
+                    // The end of the top level is below the last line.
+                    Some(Landing::End) if last == Some(id) => Some(DropMark {
+                        zone: Zone::Below,
+                        depth: 0,
+                    }),
+                    _ => None,
+                };
 
                 Some(Entry {
                     id,
