@@ -438,7 +438,8 @@ impl Window {
     }
 
     /// Saves a picture of the window, when the user asked for pictures.
-    /// The picture has new widgets: it does not show who has the keys.
+    /// The picture has new widgets: it does not show who has the keys. It
+    /// shows what is under the mouse.
     fn picture(&self, name: &str) {
         let Some(directory) = std::env::var_os("LKTERM_SHOTS") else {
             return;
@@ -447,6 +448,9 @@ impl Window {
         let _ = std::fs::remove_file(path.with_extension("png"));
 
         let mut ui = Simulator::with_size(Default::default(), self.size, self.app.view());
+        if let Some(mouse) = self.cursor.position() {
+            ui.point_at(mouse);
+        }
         let snapshot = ui.snapshot(&self.app.theme()).unwrap();
         snapshot.matches_image(path).unwrap();
     }
@@ -1142,6 +1146,68 @@ fn a_tab_taken_out_of_a_split_leaves_the_screen() {
         assert_eq!(window.keys(), [Keys::Terminal(id)]);
         assert!(window.have_size(&[id], full));
     }
+}
+
+#[test]
+fn a_tab_of_a_split_has_a_mark_in_the_tree() {
+    let mut window = Window::with_tabs(&["um", "dois", "três", "quatro"]);
+    let marked = |window: &mut Window| -> Vec<NodeId> {
+        (1..=4)
+            .filter(|&id| window.find(sidebar::split_mark(id)).is_some())
+            .collect()
+    };
+    assert!(marked(&mut window).is_empty());
+
+    window.drag_to_screen("dois", 1, 0.9, 0.5);
+    assert_eq!(marked(&mut window), [1, 2]);
+
+    // Another tab is on screen. The split is not, and its marks stay: this
+    // is how the user knows that those tabs have a split.
+    window.click("quatro");
+    assert_eq!(window.on_screen(), [4]);
+    assert_eq!(marked(&mut window), [1, 2]);
+
+    // The mark is at the end of the line, after the title. A press on it
+    // selects the tab, as a press on the rest of the line does.
+    let title = window.find("um").unwrap().bounds();
+    let mark = window.find(sidebar::split_mark(1)).unwrap().bounds();
+    assert!(mark.x > title.x + title.width);
+    assert!(mark.x + mark.width < window.app.prefs.sidebar_width);
+    assert!((mark.center_y() - title.center_y()).abs() < 1.5);
+    window.point_at(mark.center());
+    window.picture("split-mark");
+    window.press_at(mark.center(), mouse::Button::Left);
+    assert_eq!(window.on_screen(), [1, 2]);
+
+    // A third tab comes to the split, and one leaves it.
+    window.drag_to_screen("três", 2, 0.5, 0.9);
+    assert_eq!(marked(&mut window), [1, 2, 3]);
+    window.ask(Message::Unsplit(Some(1)));
+    assert_eq!(marked(&mut window), [2, 3]);
+
+    // One tab alone is not a split.
+    window.ask(Message::Unsplit(Some(3)));
+    assert!(marked(&mut window).is_empty());
+}
+
+#[test]
+fn a_long_title_does_not_hide_the_mark_of_a_split() {
+    let mut window = Window::with_tabs(&["um", "dois"]);
+    window.drag_to_screen("dois", 1, 0.9, 0.5);
+    let width = window.app.prefs.sidebar_width;
+    let before = window.find(sidebar::split_mark(1)).unwrap().bounds();
+
+    window.ask(Message::Rename(Some(1)));
+    window.ask(Message::RenameInput(
+        "um título muito comprido, bem maior que a largura da barra".to_string(),
+    ));
+    window.ask(Message::RenameSubmit);
+    window.settle();
+
+    let after = window.find(sidebar::split_mark(1)).unwrap().bounds();
+    assert_eq!(after, before);
+    assert!(after.x + after.width < width);
+    window.picture("split-mark-long-title");
 }
 
 #[test]

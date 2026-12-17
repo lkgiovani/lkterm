@@ -483,6 +483,8 @@ impl App {
                 let tab = self.tabs.get(&id)?;
                 let active = self.active == Some(id);
                 let rename = self.rename.as_ref().filter(|rename| rename.id == id);
+                let mut beside = self.splits.shown_with(id);
+                beside.retain(|&other| other != id);
                 let drop = match landing {
                     Some(Landing::Line(over, zone)) if over == id => Some(DropMark {
                         zone,
@@ -506,6 +508,7 @@ impl App {
                     marker: tab.marker(),
                     active,
                     shown: !active && on_screen.contains(&id),
+                    beside,
                     targeted: menu_tab == Some(id),
                     rename: rename.map(|rename| rename.title.clone()),
                     moving: self.moving == Some(id) || dragged == Some(id),

@@ -1,5 +1,5 @@
-//! The left side of the window: the tab tree, and below it the profiles a
-//! new tab can start with.
+//! The left side of the window: the tab tree, and below it the line that
+//! opens the settings page.
 
 use iced::widget::text::Wrapping;
 use iced::widget::{
@@ -30,6 +30,9 @@ pub struct Entry {
     pub active: bool,
     /// The tab is on screen together with the active tab.
     pub shown: bool,
+    /// The other tabs of the split of this tab. They are on screen with it
+    /// when the user selects one of them. Empty: the tab has no split.
+    pub beside: Vec<NodeId>,
     /// The menu of the right mouse button is open for this tab.
     pub targeted: bool,
     /// The user types a new title for this tab: the text so far.
@@ -54,6 +57,11 @@ pub struct DropMark {
 /// The field where the user types the title of a tab.
 pub fn rename_field() -> iced::widget::Id {
     "rename-tab".into()
+}
+
+/// The mark on the line of a tab that has a split.
+pub fn split_mark(tab: NodeId) -> iced::widget::Id {
+    format!("split-mark-{tab}").into()
 }
 
 /// What the program of a tab is doing.
@@ -186,7 +194,21 @@ fn item<'a>(entry: Entry, dragged: Option<NodeId>) -> Element<'a, Message> {
                 .into()
         }
         None => {
-            let content = start.push(text(entry.title).size(13).wrapping(Wrapping::None));
+            // The title has the width that the mark does not use. A long
+            // title does not push the mark out of the line.
+            let title = container(text(entry.title).size(13).wrapping(Wrapping::None))
+                .width(Length::Fill)
+                .clip(true);
+            let mut content = start.push(title);
+            if !entry.beside.is_empty() {
+                // Brighter while the split is on screen.
+                let color = if entry.active || entry.shown {
+                    ui::TEXT
+                } else {
+                    ui::TEXT_DIM
+                };
+                content = content.push(split_sign(id, &entry.beside, color));
+            }
 
             button(content)
                 .width(Length::Fill)
@@ -220,6 +242,41 @@ fn item<'a>(entry: Entry, dragged: Option<NodeId>) -> Element<'a, Message> {
         tab: Some(id),
         position,
     })
+}
+
+/// The mark of a tab that has a split: a small window with two parts. The
+/// user sees it also when the split is not on screen. The font of the user
+/// may not have a symbol for this, so the mark is made of boxes.
+fn split_sign<'a>(tab: NodeId, beside: &[NodeId], color: Color) -> Element<'a, Message> {
+    let sign = container(line(color).width(1).height(Length::Fill))
+        .id(split_mark(tab))
+        .center_x(13)
+        .height(10)
+        .style(move |_| {
+            container::Style::default().border(Border::default().rounded(2).color(color).width(1))
+        });
+
+    // Some space around the sign: a place for the mouse to stop.
+    hinted(
+        container(sign).padding([2, 3]),
+        split_hint(beside),
+        tooltip::Position::Bottom,
+    )
+}
+
+/// Tells which tabs are on screen together with the tab of the mark.
+fn split_hint(beside: &[NodeId]) -> String {
+    let mut tabs: Vec<NodeId> = beside.to_vec();
+    tabs.sort_unstable();
+    let names: Vec<String> = tabs.iter().map(NodeId::to_string).collect();
+
+    match names.as_slice() {
+        [] => String::new(),
+        [one] => format!("Divide a tela com a aba {one}"),
+        [first @ .., last] => {
+            format!("Divide a tela com as abas {} e {last}", first.join(", "))
+        }
+    }
 }
 
 /// How one line of the tree looks.
@@ -360,6 +417,15 @@ fn action<'a>(
         })
         .on_press(message);
 
+    hinted(control, hint, position)
+}
+
+/// Shows `hint` near `content` while the mouse is over it.
+fn hinted<'a>(
+    content: impl Into<Element<'a, Message>>,
+    hint: String,
+    position: tooltip::Position,
+) -> Element<'a, Message> {
     let hint = container(text(hint).size(12).color(ui::TEXT))
         .padding([3, 6])
         .style(|_| {
@@ -368,7 +434,7 @@ fn action<'a>(
                 .border(Border::default().rounded(3).color(ui::BORDER).width(1))
         });
 
-    tooltip(control, hint, position).into()
+    tooltip(content, hint, position).into()
 }
 
 /// The small gray title of a section.
@@ -379,4 +445,16 @@ fn label<'a>(name: &'a str) -> Element<'a, Message> {
 /// A thin line between two parts. The caller sets its size.
 fn line<'a>(color: Color) -> container::Container<'a, Message> {
     container(space()).style(move |_| container::Style::default().background(color))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_hint_of_a_split_names_the_other_tabs_in_order() {
+        assert_eq!(split_hint(&[4]), "Divide a tela com a aba 4");
+        assert_eq!(split_hint(&[7, 2]), "Divide a tela com as abas 2 e 7");
+        assert_eq!(split_hint(&[9, 3, 5]), "Divide a tela com as abas 3, 5 e 9");
+    }
 }
