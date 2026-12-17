@@ -2,6 +2,7 @@
 //!
 //! The parts with one job each are in the modules below.
 
+mod icon;
 mod remote;
 pub mod settings;
 mod shortcut;
@@ -83,6 +84,8 @@ pub enum Message {
     /// The clipboard gave its text. `None`: it has no text.
     Pasted(Option<String>),
     Settings(settings::Message),
+    /// The window of the program is on screen.
+    WindowOpened(window::Id),
 }
 
 pub struct App {
@@ -163,13 +166,14 @@ impl App {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         // Each action of the user closes the menu. The output of a program,
-        // a request of `lk` and the result of an update are not actions of
-        // the user.
+        // a request of `lk`, the result of an update and a new window are
+        // not actions of the user.
         let keeps_menu = matches!(
             message,
             Message::Terminal(_)
                 | Message::Ipc(_)
                 | Message::Pasted(_)
+                | Message::WindowOpened(_)
                 | Message::Settings(
                     settings::Message::Checked(_) | settings::Message::Installed(_)
                 )
@@ -249,6 +253,7 @@ impl App {
                 Task::none()
             }
             Message::Settings(message) => self.on_settings(message),
+            Message::WindowOpened(id) => icon::set(id),
         }
     }
 
@@ -336,6 +341,7 @@ impl App {
         let mut events = vec![
             Subscription::run(remote::calls).map(Message::Ipc),
             event::listen_with(shortcut::shortcut),
+            window::open_events().map(Message::WindowOpened),
         ];
         // The cursor leaves the thin edge during a drag. Follow it over the
         // whole window, and only for as long as the drag lasts.

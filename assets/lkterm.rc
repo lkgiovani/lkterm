@@ -1,0 +1,6 @@
+// The resources of lkterm.exe. build.rs puts them into the program.
+//
+// Number 1: the icon of the program. Windows shows it in the file manager,
+// in the Start menu and in the taskbar. src/app/icon.rs gives it to the
+// window too.
+1 ICON "icon.ico"

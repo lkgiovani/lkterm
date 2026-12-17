@@ -35,6 +35,8 @@ DefaultDirName={localappdata}\Programs\lkterm
 DisableProgramGroupPage=yes
 UninstallDisplayName=lkterm
 UninstallDisplayIcon={app}\lkterm.exe
+; The icon of the installer itself. The shortcuts take the icon of lkterm.exe.
+SetupIconFile=..\assets\icon.ico
 
 ; ConPTY, the terminal of Windows that lkterm uses, exists from Windows 10
 ; version 1809.

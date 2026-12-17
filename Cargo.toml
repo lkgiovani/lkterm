@@ -39,8 +39,18 @@ tokio = { version = "1", features = ["sync"] }
 ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 
 [target."cfg(windows)".dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Security", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Security",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+] }
 winreg = "0.56.0"
+
+[build-dependencies]
+# Puts the icon into lkterm.exe.
+embed-resource = "3"
 
 # The software renderer of iced, with a fix for slow text in a canvas.
 # See vendor/iced_tiny_skia/README.md.
