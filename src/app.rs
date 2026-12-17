@@ -240,9 +240,10 @@ impl App {
             moving: None,
             drag: None,
         };
-        let launch = Launch::from_args().unwrap_or_else(|| app.profiles[0].launch(&[], None));
+        let profile = app.default_profile();
+        let launch = Launch::from_args().unwrap_or_else(|| app.profiles[profile].launch(&[], None));
         let first = app
-            .open(None, 0, launch, None, false)
+            .open(None, profile, launch, None, false)
             .unwrap_or_else(|error| panic!("{error}"));
         let focus = app.select(first);
 
@@ -532,7 +533,8 @@ impl App {
                 None => self.terminal(id, inert),
             },
             None if self.settings.open => {
-                view::settings::view(&self.settings).map(Message::Settings)
+                view::settings::view(&self.settings, &self.profiles, self.default_profile())
+                    .map(Message::Settings)
             }
             None => welcome::view(&self.profiles),
         };

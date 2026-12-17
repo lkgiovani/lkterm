@@ -222,7 +222,7 @@ impl App {
     }
 
     /// The profile for a tab that `lk` asks for: the named one, or the one
-    /// of the parent tab.
+    /// of the parent tab. A tab without a parent gets the default one.
     fn spawn_profile(&self, spawn: &Spawn) -> Result<usize, String> {
         match &spawn.profile {
             Some(name) => profile::find(&self.profiles, name).ok_or_else(|| {
@@ -235,7 +235,7 @@ impl App {
             None => Ok(spawn
                 .parent
                 .and_then(|id| self.tabs.get(&id))
-                .map_or(0, |tab| tab.profile)),
+                .map_or_else(|| self.default_profile(), |tab| tab.profile)),
         }
     }
 }

@@ -55,6 +55,8 @@ pub enum Message {
     AskUninstall,
     CancelUninstall,
     Uninstall,
+    /// A new tab starts with the profile at this position of the list.
+    DefaultProfile(usize),
 }
 
 impl Settings {
@@ -88,6 +90,13 @@ impl Settings {
 
 impl App {
     pub(super) fn on_settings(&mut self, message: Message) -> Task<super::Message> {
+        if let Message::DefaultProfile(index) = message {
+            if let Some(profile) = self.profiles.get(index) {
+                self.prefs.default_profile = Some(profile.name.clone());
+                self.prefs.save();
+            }
+            return Task::none();
+        }
         let settings = &mut self.settings;
 
         match message {
@@ -136,6 +145,8 @@ impl App {
                 settings.uninstall_error = None;
             }
             Message::CancelUninstall => settings.confirms_uninstall = false,
+            // Done above: it needs more than the page.
+            Message::DefaultProfile(_) => {}
             Message::Uninstall => {
                 let Some(install) = &settings.install else {
                     return Task::none();

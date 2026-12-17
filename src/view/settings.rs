@@ -4,13 +4,20 @@ use iced::widget::{button, column, container, row, scrollable, space, text};
 use iced::{Alignment, Background, Border, Color, Element, Length};
 
 use crate::app::settings::{Message, Settings, Update};
+use crate::data::profile::Profile;
 use crate::data::update::Version;
 use crate::theme::ui;
 
 /// The text does not get wider than this. A long line is hard to read.
 const WIDTH: f32 = 620.0;
 
-pub fn view<'a>(settings: &'a Settings) -> Element<'a, Message> {
+/// `default_profile` is the position, in `profiles`, of the profile that a
+/// new tab starts with.
+pub fn view<'a>(
+    settings: &'a Settings,
+    profiles: &'a [Profile],
+    default_profile: usize,
+) -> Element<'a, Message> {
     let header = row![
         text("Configurações").size(20),
         space().width(Length::Fill),
@@ -20,6 +27,7 @@ pub fn view<'a>(settings: &'a Settings) -> Element<'a, Message> {
 
     let page = column![
         header,
+        section("terminal padrão", terminal(profiles, default_profile)),
         section("versão", version(settings)),
         section("atualização", update(settings)),
         section("desinstalar", uninstall(settings)),
@@ -30,6 +38,33 @@ pub fn view<'a>(settings: &'a Settings) -> Element<'a, Message> {
     scrollable(container(page).padding(32).width(Length::Fill))
         .height(Length::Fill)
         .into()
+}
+
+/// One button for each profile. The one of the default profile is marked.
+fn terminal<'a>(profiles: &'a [Profile], default_profile: usize) -> Element<'a, Message> {
+    let choices = profiles.iter().enumerate().map(|(index, profile)| {
+        let kind = if index == default_profile {
+            Kind::Chosen
+        } else {
+            Kind::Normal
+        };
+
+        action(
+            profile.name.as_str(),
+            kind,
+            Some(Message::DefaultProfile(index)),
+        )
+    });
+
+    column![
+        note(
+            "Uma aba nova abre com este terminal: a primeira aba da janela, o botão + da \
+             barra e Ctrl+Shift+T. Uma aba filha abre com o terminal da aba mãe."
+        ),
+        row(choices).spacing(8).wrap(),
+    ]
+    .spacing(10)
+    .into()
 }
 
 fn version<'a>(settings: &'a Settings) -> Element<'a, Message> {
@@ -167,6 +202,8 @@ enum Kind {
     Normal,
     /// For an action that the user cannot undo.
     Danger,
+    /// The one that is in effect, among some choices.
+    Chosen,
 }
 
 /// A button. `None`: it shows, but it cannot be used now.
@@ -182,11 +219,13 @@ fn action<'a>(
                 (_, button::Status::Disabled) => (ui::GRAY, ui::BORDER),
                 (Kind::Normal, _) => (ui::TEXT, ui::BORDER),
                 (Kind::Danger, _) => (ui::RED, ui::RED),
+                (Kind::Chosen, _) => (ui::TEXT, ui::ACCENT),
             };
-            let background = match status {
-                button::Status::Hovered | button::Status::Pressed => ui::ACTIVE,
-                button::Status::Disabled => Color::TRANSPARENT,
-                button::Status::Active => ui::HOVER,
+            let background = match (kind, status) {
+                (_, button::Status::Hovered | button::Status::Pressed) => ui::ACTIVE,
+                (_, button::Status::Disabled) => Color::TRANSPARENT,
+                (Kind::Chosen, button::Status::Active) => ui::ACTIVE,
+                (_, button::Status::Active) => ui::HOVER,
             };
 
             button::Style {

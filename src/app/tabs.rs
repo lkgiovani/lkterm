@@ -12,6 +12,7 @@ use lkterm_ipc::NodeState;
 use super::tab::Tab;
 use super::{App, Message, shortcut};
 use crate::data::launch::Launch;
+use crate::data::profile;
 use crate::data::tree::NodeId;
 use crate::theme;
 
@@ -65,6 +66,18 @@ impl App {
     ///
     /// `profile` is a position in the profile list. `None`: the profile of
     /// the parent, or the default one for a top-level tab.
+    /// The profile of a new tab that names none and has no parent: the one
+    /// that the user chose in the settings, or the first one. A profile
+    /// that is gone, such as a distribution that was removed, also gives
+    /// the first one.
+    pub(super) fn default_profile(&self) -> usize {
+        self.prefs
+            .default_profile
+            .as_deref()
+            .and_then(|name| profile::find(&self.profiles, name))
+            .unwrap_or(0)
+    }
+
     pub(super) fn open_shell(
         &mut self,
         profile: Option<usize>,
@@ -73,7 +86,9 @@ impl App {
         let inherited = parent
             .and_then(|id| self.tabs.get(&id))
             .map(|tab| tab.profile);
-        let index = profile.or(inherited).unwrap_or(0);
+        let index = profile
+            .or(inherited)
+            .unwrap_or_else(|| self.default_profile());
         let Some(profile) = self.profiles.get(index) else {
             // A shortcut for a profile that this machine does not have.
             return Task::none();

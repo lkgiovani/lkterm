@@ -12,13 +12,17 @@ const ZOOM_LIMITS: (f32, f32) = (0.5, 3.0);
 /// One step of zoom multiplies or divides the size by this.
 const ZOOM_STEP: f32 = 1.1;
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
     /// Width of the tab tree.
     pub sidebar_width: f32,
     /// Size of everything in the window. 1.0 is the normal size.
     pub zoom: f32,
+    /// The name of the profile that a new tab starts with. `None`: the
+    /// first profile. The name stays right when the list of profiles
+    /// changes, and a position does not.
+    pub default_profile: Option<String>,
 }
 
 impl Default for Prefs {
@@ -26,6 +30,7 @@ impl Default for Prefs {
         Self {
             sidebar_width: SIDEBAR_DEFAULT,
             zoom: ZOOM_DEFAULT,
+            default_profile: None,
         }
     }
 }
@@ -50,6 +55,10 @@ impl Prefs {
     /// Writes the file. A failure only means that the next run starts with
     /// the old values.
     pub fn save(&self) {
+        // A test must not change the file of the person who runs it.
+        if cfg!(test) {
+            return;
+        }
         let Some(path) = path() else {
             return;
         };
@@ -82,6 +91,7 @@ impl Prefs {
         Self {
             sidebar_width: limit(self.sidebar_width, SIDEBAR_LIMITS, SIDEBAR_DEFAULT),
             zoom: limit(self.zoom, ZOOM_LIMITS, ZOOM_DEFAULT),
+            ..self
         }
     }
 }
@@ -166,9 +176,14 @@ mod tests {
             wild.within_limits(),
             Prefs {
                 sidebar_width: 120.0,
-                zoom: 3.0
+                zoom: 3.0,
+                default_profile: None,
             }
         );
+
+        // A file of a version without the profile of a new tab.
+        let old: Prefs = serde_json::from_str(r#"{"sidebar_width": 200, "zoom": 1}"#).unwrap();
+        assert_eq!(old.default_profile, None);
     }
 
     #[test]
@@ -176,6 +191,7 @@ mod tests {
         let prefs = Prefs {
             sidebar_width: 310.0,
             zoom: 1.21,
+            default_profile: Some("Ubuntu".to_string()),
         };
         let text = serde_json::to_string(&prefs).unwrap();
 
