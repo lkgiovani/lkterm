@@ -21,7 +21,9 @@ Fork of [iced_term](https://github.com/Harzu/iced_term) 0.8.0 by Ilya Shvyryalki
 - Wide characters are centered on their two cells.
 - A link that fails to open no longer panics.
 - **Output before exit is kept.** The PTY is drained when the program ends, so a command that
-  prints and exits does not lose its last lines.
+  prints and exits does not lose its last lines. On Windows the drain waits a moment first
+  (`src/pty.rs`): the console host writes the output of a program after the program wrote it,
+  and a program that ended at once often lost its last lines.
 - **Arguments are escaped on Windows.** An argument with spaces arrives as one argument.
 - **Text access.** `Terminal::text` returns the scrollback and the screen as a string.
 - **Resize without a view.** `Terminal::resize` sets the size of a terminal that is not on

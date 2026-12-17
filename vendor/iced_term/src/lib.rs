@@ -4,6 +4,7 @@ pub mod settings;
 
 mod backend;
 mod font;
+mod pty;
 mod terminal;
 mod theme;
 mod view;

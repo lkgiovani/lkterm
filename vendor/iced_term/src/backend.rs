@@ -1,4 +1,5 @@
 use crate::actions::Action;
+use crate::pty::Drained;
 use crate::settings::BackendSettings;
 use alacritty_terminal::event::{
     Event, EventListener, Notify, OnResize, WindowSize,
@@ -164,7 +165,7 @@ impl Backend {
 
         let config = term::Config::default();
         let terminal_size = TerminalSize::default();
-        let pty = tty::new(&pty_config, terminal_size.into(), id)?;
+        let pty = Drained(tty::new(&pty_config, terminal_size.into(), id)?);
 
         let wakeup_pending = Arc::new(AtomicBool::new(false));
         let event_proxy = EventProxy {
