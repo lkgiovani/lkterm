@@ -59,6 +59,8 @@ pub enum Message {
     DefaultProfile(usize),
     /// A tab with Claude sleeps after this number of minutes. 0: never.
     SleepAfter(u32),
+    /// Delete the file of this workspace.
+    DeleteWorkspace(String),
 }
 
 impl Settings {
@@ -102,6 +104,10 @@ impl App {
         if let Message::SleepAfter(minutes) = message {
             self.prefs.sleep_after = minutes;
             self.prefs.save();
+            return Task::none();
+        }
+        if let Message::DeleteWorkspace(name) = message {
+            self.delete_workspace(&name);
             return Task::none();
         }
         let settings = &mut self.settings;
@@ -153,7 +159,7 @@ impl App {
             }
             Message::CancelUninstall => settings.confirms_uninstall = false,
             // Done above: it needs more than the page.
-            Message::DefaultProfile(_) | Message::SleepAfter(_) => {}
+            Message::DefaultProfile(_) | Message::SleepAfter(_) | Message::DeleteWorkspace(_) => {}
             Message::Uninstall => {
                 let Some(install) = &settings.install else {
                     return Task::none();

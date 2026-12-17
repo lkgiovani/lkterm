@@ -20,6 +20,8 @@ pub fn view<'a>(
     profiles: &'a [Profile],
     default_profile: usize,
     sleep_after: u32,
+    workspaces: &'a [String],
+    current: Option<&'a str>,
 ) -> Element<'a, Message> {
     let header = row![
         text("Configurações").size(20),
@@ -32,6 +34,7 @@ pub fn view<'a>(
         header,
         section("terminal padrão", terminal(profiles, default_profile)),
         section("abas do claude", sleep(sleep_after)),
+        section("workspaces", workspace_list(workspaces, current)),
         section("versão", version(settings)),
         section("atualização", update(settings)),
         section("desinstalar", uninstall(settings)),
@@ -98,6 +101,39 @@ fn sleep<'a>(sleep_after: u32) -> Element<'a, Message> {
     ]
     .spacing(10)
     .into()
+}
+
+/// The workspaces, each with a button that deletes it.
+fn workspace_list<'a>(workspaces: &'a [String], current: Option<&'a str>) -> Element<'a, Message> {
+    let mut list = column![note(
+        "Um workspace guarda as abas da janela: cada terminal na sua pasta, e cada Claude \
+         dormindo na sua conversa. Clique no nome no alto da árvore para criar um ou abrir \
+         outro. Apagar não fecha nenhuma aba. Um workspace aberto em outra janela fica."
+    )]
+    .spacing(10);
+    if workspaces.is_empty() {
+        list = list.push(note("Nenhum workspace ainda."));
+    }
+    for name in workspaces {
+        let label = if current == Some(name.as_str()) {
+            format!("{name} (esta janela)")
+        } else {
+            name.clone()
+        };
+        list = list.push(
+            row![
+                text(label).size(14).width(Length::Fill),
+                action(
+                    "Apagar",
+                    Kind::Danger,
+                    Some(Message::DeleteWorkspace(name.clone()))
+                ),
+            ]
+            .align_y(Alignment::Center),
+        );
+    }
+
+    list.into()
 }
 
 fn sleep_label(minutes: u32) -> String {

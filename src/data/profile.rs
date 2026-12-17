@@ -67,6 +67,7 @@ impl Profile {
                 Launch::command(command, cwd.clone()).unwrap_or_else(|| Launch {
                     program: program.clone(),
                     args: args.clone(),
+                    dir: cwd.as_ref().map(|dir| dir.to_string_lossy().into_owned()),
                     cwd,
                     title: self.name.clone(),
                     env: BTreeMap::new(),
@@ -101,6 +102,7 @@ impl Profile {
                     title,
                     env: BTreeMap::new(),
                     shell: command.is_empty(),
+                    dir: cwd.map(str::to_string),
                 }
             }
         }
@@ -140,6 +142,7 @@ impl Profile {
                     title: self.name.clone(),
                     env: BTreeMap::new(),
                     shell: true,
+                    dir: cwd.map(str::to_string),
                 }
             }
             Kind::Wsl { .. } => {

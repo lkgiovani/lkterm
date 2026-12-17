@@ -10,11 +10,12 @@ mod shortcut;
 mod sleep;
 mod tab;
 mod tabs;
+pub mod workspace;
 // The tests start `sh` in the tabs.
 #[cfg(all(test, unix))]
 mod tests;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use iced::keyboard::{self, Key, key::Named};
 use iced::theme::Palette;
@@ -27,11 +28,12 @@ use iced_term::TerminalView;
 use lkterm_ipc::NodeState;
 
 use crate::data::install::Install;
-use crate::data::launch::Launch;
+use crate::data::launch::StartArgs;
 use crate::data::prefs::{self, Prefs, SIDEBAR_DEFAULT, Zoom};
 use crate::data::profile::{self, Profile};
 use crate::data::split::{Group, Side, Splits};
 use crate::data::tree::{NodeId, Tree};
+use crate::data::workspace::Store;
 use crate::theme::ui;
 use crate::view::menu::{self, Menu, Target};
 use crate::view::sidebar::{self, DropMark, Entry};
@@ -42,6 +44,7 @@ use crate::widget::drop_layer::{Edge, drop_layer};
 use remote::Call;
 use settings::Settings;
 use tab::Tab;
+use workspace::{Naming, Workspace};
 
 pub const APP_NAME: &str = "lkterm";
 /// Space between two panes of a split. The user drags it to resize them.
@@ -158,6 +161,7 @@ pub enum Message {
     /// The clipboard gave its text. `None`: it has no text.
     Pasted(Option<String>),
     Settings(settings::Message),
+    Workspace(workspace::Message),
     /// End the Claude of a tab, and keep its text. `branch`: the tabs below
     /// it too.
     Sleep {
@@ -197,6 +201,20 @@ pub struct App {
     moving: Option<NodeId>,
     /// The tab that the user drags in the tree.
     drag: Option<Drag>,
+    /// The workspace of the window. `None`: its tabs are not kept.
+    workspace: Option<Workspace>,
+    /// The name that the user types for a new workspace, while the field
+    /// is open.
+    naming: Option<Naming>,
+    /// The folder of the workspaces. `None`: the system has none, and in
+    /// the tests.
+    store: Option<Store>,
+    /// The names of the workspaces, as the folder had them at the last
+    /// look.
+    workspace_names: Vec<String>,
+    /// The Claude accounts of the configuration file: each name with its
+    /// variables.
+    accounts: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 /// A tab on its way to another place of the tree.
@@ -235,6 +253,14 @@ impl App {
         if let Some(install) = &install {
             install.start();
         }
+        let start = StartArgs::of_process();
+        // A test must not see the files of the person who runs it.
+        let accounts = match cfg!(test) {
+            true => BTreeMap::new(),
+            false => lkterm_ipc::config::Config::load()
+                .map(|config| config.claude.accounts)
+                .unwrap_or_default(),
+        };
 
         let mut app = Self {
             tree: Tree::default(),
@@ -250,13 +276,49 @@ impl App {
             rename: None,
             moving: None,
             drag: None,
+            workspace: None,
+            naming: None,
+            store: if cfg!(test) { None } else { Store::of_user() },
+            workspace_names: Vec::new(),
+            accounts,
         };
-        let profile = app.default_profile();
-        let launch = Launch::from_args().unwrap_or_else(|| app.profiles[profile].launch(&[], None));
-        let first = app
-            .open(None, profile, launch, None, false)
-            .unwrap_or_else(|error| panic!("{error}"));
-        let focus = app.select(first);
+        app.refresh_workspaces();
+
+        // A window that starts a program opens a workspace only when the
+        // command line names one. Another window opens the last one.
+        let wanted = start.workspace.clone().or_else(|| {
+            start
+                .launch
+                .is_none()
+                .then(|| app.prefs.last_workspace.clone())
+                .flatten()
+        });
+        let mut active = None;
+        if let Some(name) = wanted
+            && let Some(store) = app.store.clone()
+            && let Some(name) = crate::data::workspace::valid_name(&name).map(str::to_string)
+            && app.open_elsewhere(&name).is_none()
+        {
+            let saved = store.load(&name);
+            app.enter_workspace(name, saved.clone());
+            active = app.restore(&saved);
+        }
+
+        if app.tabs.is_empty() {
+            let profile = app.default_profile();
+            let launch = start
+                .launch
+                .unwrap_or_else(|| app.profiles[profile].launch(&[], None));
+            let first = app
+                .open(None, profile, launch, None, false)
+                .unwrap_or_else(|error| panic!("{error}"));
+            active = Some(first);
+        }
+        let first = active.or_else(|| app.tree.flatten().first().map(|&(id, _)| id));
+        let focus = match first {
+            Some(id) => app.select(id),
+            None => Task::none(),
+        };
 
         (app, focus)
     }
@@ -266,9 +328,13 @@ impl App {
             return format!("Configurações — {APP_NAME}");
         }
 
-        match self.active.and_then(|id| self.tabs.get(&id)) {
-            Some(tab) => format!("{} — {APP_NAME}", tab.title()),
+        let place = match &self.workspace {
+            Some(workspace) => format!("{} — {APP_NAME}", workspace.name),
             None => APP_NAME.to_string(),
+        };
+        match self.active.and_then(|id| self.tabs.get(&id)) {
+            Some(tab) => format!("{} — {place}", tab.title()),
+            None => place,
         }
     }
 
@@ -291,7 +357,15 @@ impl App {
         )
     }
 
+    /// Does what the message asks. Then the workspace keeps the tabs.
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        let task = self.handle(message);
+        self.autosave();
+
+        task
+    }
+
+    fn handle(&mut self, message: Message) -> Task<Message> {
         // Each action of the user closes the menu. The output of a program,
         // a request of `lk`, the result of an update and a new window are
         // not actions of the user.
@@ -315,6 +389,12 @@ impl App {
             // are a step of one of them do not end that one.
             if !matches!(message, Message::RenameInput(_) | Message::RenameSubmit) {
                 self.rename = None;
+            }
+            if !matches!(
+                message,
+                Message::Workspace(workspace::Message::Input(_) | workspace::Message::Submit)
+            ) {
+                self.naming = None;
             }
             if !matches!(message, Message::Select(_)) {
                 self.moving = None;
@@ -469,6 +549,7 @@ impl App {
                 Task::none()
             }
             Message::Settings(message) => self.on_settings(message),
+            Message::Workspace(message) => self.on_workspace(message),
             Message::Sleep { tab, branch } => {
                 // The menu offers only what can be done. A failure here is
                 // a tab that changed in the meantime.
@@ -547,7 +628,7 @@ impl App {
         // The edge of the tree, the menu, the field for a title, the move
         // of a tab and a drag own the mouse and the keys while they are in
         // use.
-        let modal = self.rename.is_some() || self.moving.is_some();
+        let modal = self.rename.is_some() || self.moving.is_some() || self.naming.is_some();
         let inert =
             self.sidebar_drag.is_some() || self.menu.is_some() || modal || self.drag.is_some();
         let shown = if self.settings.open {
@@ -567,6 +648,10 @@ impl App {
                 &self.profiles,
                 self.default_profile(),
                 self.prefs.sleep_after,
+                &self.workspace_names,
+                self.workspace
+                    .as_ref()
+                    .map(|workspace| workspace.name.as_str()),
             )
             .map(Message::Settings),
             None => welcome::view(&self.profiles),
@@ -593,6 +678,16 @@ impl App {
             self.settings.open,
             self.moving,
             dragged,
+            sidebar::Header {
+                workspace: self
+                    .workspace
+                    .as_ref()
+                    .map(|workspace| workspace.name.clone()),
+                naming: self
+                    .naming
+                    .as_ref()
+                    .map(|naming| (naming.text.clone(), naming.error)),
+            },
         );
 
         let mut layers = stack![terminal, sidebar];
@@ -604,7 +699,19 @@ impl App {
             layers = layers.push(places);
         }
         if let Some(menu) = &self.menu {
-            layers = layers.push(menu::view(menu, &self.profiles));
+            let workspaces = menu::Workspaces {
+                current: self
+                    .workspace
+                    .as_ref()
+                    .map(|workspace| workspace.name.clone()),
+                names: self.workspace_names.clone(),
+                account: self
+                    .workspace
+                    .as_ref()
+                    .and_then(|workspace| workspace.account.clone()),
+                accounts: self.accounts.keys().cloned().collect(),
+            };
+            layers = layers.push(menu::view(menu, &self.profiles, workspaces));
         }
 
         layers.into()
@@ -633,7 +740,7 @@ impl App {
             events.push(event::listen_with(menu_events));
         } else if self.drag.is_some() {
             events.push(event::listen_with(drag_events));
-        } else if self.rename.is_some() || self.moving.is_some() {
+        } else if self.rename.is_some() || self.moving.is_some() || self.naming.is_some() {
             events.push(event::listen_with(cancel_events));
         } else if self.settings.open {
             events.push(event::listen_with(settings_events));

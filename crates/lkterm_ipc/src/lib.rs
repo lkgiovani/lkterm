@@ -4,6 +4,8 @@
 //! Unix socket on Linux. One connection carries one request and one response.
 //! Each of them is one line of JSON.
 
+pub mod config;
+
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader, Write};
 use std::sync::Arc;
@@ -65,6 +67,11 @@ pub enum Request {
     },
     /// Start the Claude conversation of a sleeping tab again.
     Wake { id: NodeId },
+    /// The name of the workspace of the window. The answer is a text, empty
+    /// when the window has no workspace.
+    Workspace,
+    /// Bring the window to the front.
+    Raise,
 }
 
 /// One step of a Claude Code session, from one of its hooks.

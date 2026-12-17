@@ -8,7 +8,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, mouse};
 
-use crate::app::{Message, settings};
+use crate::app::{Message, settings, workspace};
 use crate::data::tree::NodeId;
 use crate::theme::ui;
 use crate::widget::context_area::context_area;
@@ -59,6 +59,21 @@ pub fn rename_field() -> iced::widget::Id {
     "rename-tab".into()
 }
 
+/// The field where the user types the name of a new workspace.
+pub fn workspace_field() -> iced::widget::Id {
+    "workspace-name".into()
+}
+
+/// The top of the tree: the workspace of the window, and the field for the
+/// name of a new one.
+#[derive(Debug, Clone, Default)]
+pub struct Header {
+    /// `None`: the window has no workspace.
+    pub workspace: Option<String>,
+    /// The name typed so far, and why the last one was refused.
+    pub naming: Option<(String, Option<&'static str>)>,
+}
+
 /// The mark on the line of a tab that has a split.
 pub fn split_mark(tab: NodeId) -> iced::widget::Id {
     format!("split-mark-{tab}").into()
@@ -93,9 +108,10 @@ pub fn view<'a>(
     settings_open: bool,
     moving: Option<NodeId>,
     dragged: Option<NodeId>,
+    top: Header,
 ) -> Element<'a, Message> {
     let header = row![
-        label("abas"),
+        workspace_button(top.workspace),
         space().width(Length::Fill),
         action(
             "+",
@@ -124,7 +140,10 @@ pub fn view<'a>(
     if dragged.is_some() {
         tabs = tabs.on_over(|zone| Message::DragOverTree(zone.is_some()));
     }
-    let panel = column![header].push(moving.map(move_hint)).push(tabs);
+    let panel = column![header]
+        .push(top.naming.map(|(text, error)| naming(text, error)))
+        .push(moving.map(move_hint))
+        .push(tabs);
     let panel = column![
         panel.height(Length::Fill),
         line(ui::BORDER).width(Length::Fill).height(1),
@@ -246,6 +265,61 @@ fn item<'a>(entry: Entry, dragged: Option<NodeId>) -> Element<'a, Message> {
         tab: Some(id),
         position,
     })
+}
+
+/// The name of the workspace, or "abas" when the window has none. A press
+/// opens the menu of the workspaces.
+fn workspace_button<'a>(workspace: Option<String>) -> Element<'a, Message> {
+    let (name, color) = match workspace {
+        Some(name) => (name, ui::TEXT),
+        None => ("abas".to_string(), ui::TEXT_DIM),
+    };
+    let content = row![
+        text(name).size(12).color(color).wrapping(Wrapping::None),
+        text("▾").size(10).color(ui::TEXT_DIM),
+    ]
+    .spacing(4)
+    .align_y(Alignment::Center);
+
+    hinted(
+        button(content)
+            .padding([2, 4])
+            .style(|_, status| {
+                let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+                button::Style {
+                    background: hovered.then_some(Background::Color(ui::HOVER)),
+                    border: Border::default().rounded(3),
+                    text_color: ui::TEXT,
+                    ..button::Style::default()
+                }
+            })
+            .on_press(Message::Workspace(workspace::Message::Menu)),
+        "Workspaces".to_string(),
+        tooltip::Position::Bottom,
+    )
+}
+
+/// The field for the name of a new workspace. Enter accepts it. Esc or a
+/// press elsewhere closes it.
+fn naming<'a>(name: String, error: Option<&'static str>) -> Element<'a, Message> {
+    let field = text_input("nome do workspace", &name)
+        .id(workspace_field())
+        .on_input(|text| Message::Workspace(workspace::Message::Input(text)))
+        .on_submit(Message::Workspace(workspace::Message::Submit))
+        .size(13)
+        .padding([2, 4])
+        .style(|_, _| rename_style());
+    let note = error.unwrap_or("Enter cria. Esc cancela.");
+    let color = if error.is_some() {
+        ui::RED
+    } else {
+        ui::TEXT_DIM
+    };
+
+    column![field, text(note).size(11).color(color)]
+        .spacing(4)
+        .padding([4.0, SIDE])
+        .into()
 }
 
 /// The mark of a tab that has a split: a small window with two parts. The
@@ -439,11 +513,6 @@ fn hinted<'a>(
         });
 
     tooltip(content, hint, position).into()
-}
-
-/// The small gray title of a section.
-fn label<'a>(name: &'a str) -> Element<'a, Message> {
-    text(name).size(12).color(ui::TEXT_DIM).into()
 }
 
 /// A thin line between two parts. The caller sets its size.

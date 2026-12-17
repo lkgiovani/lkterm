@@ -6,7 +6,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, Point, Shadow, Size, Vector};
 
-use crate::app::Message;
+use crate::app::{Message, workspace};
 use crate::data::profile::{Profile, SHORTCUTS as PROFILE_SHORTCUTS};
 use crate::data::split::Side;
 use crate::data::tree::NodeId;
@@ -36,6 +36,8 @@ pub enum Page {
     /// One item for each profile: a new tab with that one, in the place of
     /// the default one.
     Profiles,
+    /// One item for each Claude account: the account of the workspace.
+    Accounts,
 }
 
 /// What the user pressed the button on. It decides the items of the menu.
@@ -73,6 +75,21 @@ pub enum Target {
     },
     /// The tree, beside the tabs: new tabs.
     Tree,
+    /// The name of the workspace, at the top of the tree.
+    Workspaces,
+}
+
+/// What the menu of the workspaces shows.
+#[derive(Debug, Clone, Default)]
+pub struct Workspaces {
+    /// The workspace of the window.
+    pub current: Option<String>,
+    /// All workspaces.
+    pub names: Vec<String>,
+    /// The Claude account of the workspace of the window.
+    pub account: Option<String>,
+    /// The Claude accounts of the configuration file.
+    pub accounts: Vec<String>,
 }
 
 /// The sleep of a tab: its program ends to free the memory, and its
@@ -90,7 +107,7 @@ pub enum Sleep {
 }
 
 /// One line of the menu.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 enum Line {
     Item {
         label: String,
@@ -232,7 +249,73 @@ fn lines(menu: &Menu, profiles: &[Profile]) -> Vec<Line> {
             lines.extend(to_profiles(profiles));
             lines
         }
+        // The menu of the workspaces has its own lines.
+        Target::Workspaces => Vec::new(),
     }
+}
+
+/// The menu of the workspaces: open one, make one, and on its second page
+/// the Claude account of the workspace of the window.
+fn workspace_lines(page: Page, workspaces: &Workspaces) -> Vec<Line> {
+    let message = |message| Some(Message::Workspace(message));
+    let current = workspaces.current.as_deref();
+
+    if page == Page::Accounts {
+        let mut lines = vec![
+            item("‹ Voltar", "", Some(Message::MenuPage(Page::Main))),
+            Line::Separator,
+        ];
+        let choices = std::iter::once(None).chain(workspaces.accounts.iter().cloned().map(Some));
+        for account in choices {
+            let label = account.clone().unwrap_or_else(|| "Nenhuma".to_string());
+            let mark = if account == workspaces.account {
+                "atual"
+            } else {
+                ""
+            };
+            lines.push(item(
+                label,
+                mark,
+                message(workspace::Message::Account(account)),
+            ));
+        }
+        return lines;
+    }
+
+    let mut lines: Vec<Line> = workspaces
+        .names
+        .iter()
+        .map(|name| {
+            if current == Some(name.as_str()) {
+                item(name.as_str(), "atual", None)
+            } else {
+                item(
+                    name.as_str(),
+                    "",
+                    message(workspace::Message::Open(name.clone())),
+                )
+            }
+        })
+        .collect();
+    if !lines.is_empty() {
+        lines.push(Line::Separator);
+    }
+    let new = if current.is_some() {
+        "Novo workspace…"
+    } else {
+        "Salvar abas como workspace…"
+    };
+    lines.push(item(new, "", message(workspace::Message::New)));
+    if current.is_some() && !workspaces.accounts.is_empty() {
+        let account = workspaces.account.as_deref().unwrap_or("nenhuma");
+        lines.push(item(
+            "Conta do Claude…",
+            account,
+            Some(Message::MenuPage(Page::Accounts)),
+        ));
+    }
+
+    lines
 }
 
 /// The items for the sleep of tab `id`. A tab without Claude, and without
@@ -380,18 +463,21 @@ fn place(cursor: Point, menu: Size, window: Size) -> Point {
 }
 
 /// The menu as a layer over the whole window.
-pub fn view<'a>(menu: &Menu, profiles: &'a [Profile]) -> Element<'a, Message> {
-    let menu = *menu;
+pub fn view<'a>(menu: &Menu, profiles: &[Profile], workspaces: Workspaces) -> Element<'a, Message> {
+    let position = menu.position;
+    let lines = match menu.target {
+        Target::Workspaces => workspace_lines(menu.page, &workspaces),
+        _ => lines(menu, profiles),
+    };
 
     // The menu must stay inside the window. The size of the window is known
     // only when the layout is made.
-    responsive(move |window| layer(&menu, profiles, window)).into()
+    responsive(move |window| layer(position, lines.clone(), window)).into()
 }
 
 /// The menu at its place, and the area around it that closes it.
-fn layer<'a>(menu: &Menu, profiles: &[Profile], window: Size) -> Element<'a, Message> {
-    let lines = lines(menu, profiles);
-    let corner = place(menu.position, Size::new(WIDTH, height(&lines)), window);
+fn layer<'a>(position: Point, lines: Vec<Line>, window: Size) -> Element<'a, Message> {
+    let corner = place(position, Size::new(WIDTH, height(&lines)), window);
 
     let panel = container(column(lines.into_iter().map(line)))
         .width(WIDTH)
@@ -845,6 +931,57 @@ mod tests {
                 tab: 7,
                 branch: true
             })
+        ));
+    }
+
+    fn workspaces(current: Option<&str>, accounts: &[&str]) -> Workspaces {
+        Workspaces {
+            current: current.map(str::to_string),
+            names: vec!["estudos".to_string(), "pessoal".to_string()],
+            account: None,
+            accounts: accounts.iter().map(|name| name.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn the_workspace_menu_opens_and_makes_workspaces() {
+        // A window without a workspace saves its tabs as one.
+        let lines = workspace_lines(Page::Main, &workspaces(None, &["casa"]));
+        assert_eq!(
+            labels(&lines),
+            ["estudos", "pessoal", "Salvar abas como workspace…"]
+        );
+
+        // The workspace of the window is marked, and it has an account.
+        let lines = workspace_lines(Page::Main, &workspaces(Some("pessoal"), &["casa"]));
+        assert_eq!(
+            labels(&lines),
+            ["estudos", "pessoal -", "Novo workspace…", "Conta do Claude…"]
+        );
+        assert!(matches!(
+            &lines[0],
+            Line::Item {
+                message: Some(Message::Workspace(workspace::Message::Open(name))),
+                ..
+            } if name == "estudos"
+        ));
+
+        // Without accounts in the configuration there is nothing to choose.
+        let lines = workspace_lines(Page::Main, &workspaces(Some("pessoal"), &[]));
+        assert!(!labels(&lines).contains(&"Conta do Claude…".to_string()));
+    }
+
+    #[test]
+    fn the_account_page_lists_the_accounts_and_none() {
+        let mut list = workspaces(Some("pessoal"), &["estudos", "casa"]);
+        list.account = Some("casa".to_string());
+        let lines = workspace_lines(Page::Accounts, &list);
+
+        assert_eq!(labels(&lines), ["‹ Voltar", "Nenhuma", "estudos", "casa"]);
+        assert!(matches!(
+            lines.last(),
+            Some(Line::Item { shortcut, message: Some(Message::Workspace(workspace::Message::Account(Some(name)))), .. })
+                if shortcut == "atual" && name == "casa"
         ));
     }
 

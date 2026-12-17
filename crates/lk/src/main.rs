@@ -4,7 +4,6 @@
 //! reads them, so `lk spawn` opens a child of the tab it runs in.
 
 mod answer;
-mod config;
 mod hook;
 
 use std::collections::BTreeMap;
@@ -19,7 +18,7 @@ use lkterm_ipc::{
 };
 
 use answer::Seen;
-use config::Config;
+use lkterm_ipc::config::{self, Config};
 
 /// Exit code of `lk wait` and `lk ask` when the time limit ends first. Same
 /// as `timeout(1)`.

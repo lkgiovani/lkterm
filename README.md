@@ -36,6 +36,7 @@
 | **Comando `lk`** | Um programa dentro de uma aba cria, lê, espera e fecha outras abas. Assim um agente, como o Claude Code, roda tarefas em abas filhas e lê o resultado. |
 | **Claude em abas filhas** | `lk claude "tarefa"` abre um Claude Code novo em uma aba filha. `lk ask` conversa com ele e devolve só a resposta, para gastar poucos tokens. Um arquivo dá nome às contas. |
 | **Abas do Claude dormem** | Uma aba com o Claude parado e fora da tela dorme depois de 30 minutos. O programa fecha e libera a memória. Quando você abre a aba, o Claude volta na mesma conversa. |
+| **Workspaces** | Um workspace guarda as abas da janela: a árvore, as divisões, a pasta de cada terminal e a conversa de cada Claude. Ao abrir o workspace de novo, as abas voltam, e cada Claude volta dormindo. Cada workspace pode ter a sua conta do Claude. |
 | **Perfis** | PowerShell e cada distribuição Linux do WSL. Cada perfil tem um número e um atalho. Você escolhe nas configurações qual deles abre em uma aba nova. |
 | **Menu do botão direito** | No terminal: copiar, colar, dividir, renomear e fechar. Na barra: nova aba, nova filha, escolher o terminal, dividir, renomear, mover, subir, descer e fechar a aba clicada. |
 | **Zoom e barra ajustável** | `Ctrl` `+` e `Ctrl` `-` mudam o tamanho de tudo. O mouse muda a largura da barra. O lkterm guarda os dois valores. |
@@ -286,6 +287,78 @@ No espaço livre da barra, o menu só tem os itens Nova aba e Escolher terminal�
 `Esc` ou um clique fora fecha o menu. Com o menu aberto, as teclas não vão para o programa.
 O item Colar cola texto. Para uma imagem no Claude Code, use `Alt+V`.
 
+## Workspaces
+
+Um workspace é um conjunto de abas com nome, por exemplo `pessoal` ou `trabalho`. A janela
+de um workspace salva as abas a cada mudança. Quando você abre o workspace de novo, ele abre:
+
+- cada aba no mesmo lugar da árvore, com o título que você deu;
+- as divisões da tela, com o mesmo tamanho;
+- cada terminal no seu perfil e na sua pasta;
+- cada Claude dormindo, na sua conversa. Ele acorda quando você abre a aba.
+
+O nome no alto da árvore abre o menu dos workspaces. Uma janela sem workspace mostra "abas".
+
+| Item | O que faz |
+|---|---|
+| Um nome | Abre esse workspace em uma janela nova. Se outra janela já tem ele aberto, ela vem para a frente. |
+| Salvar abas como workspace… | Em uma janela sem workspace: dá um nome às abas desta janela. |
+| Novo workspace… | Em uma janela com workspace: cria um workspace vazio em uma janela nova. |
+| Conta do Claude… | A conta das abas novas deste workspace. Só aparece quando o arquivo de contas existe. |
+
+O nome usa letras, números, espaços, `-` e `_`, até 40 caracteres. Digite e aperte `Enter`.
+`Esc` cancela.
+
+**Ao abrir.** O lkterm abre o último workspace que você usou, se nenhuma outra janela está com
+ele. `lkterm --workspace NOME` abre um workspace pelo nome. `lkterm -e programa` abre sem
+workspace.
+
+**A conta.** As contas são as do [arquivo de contas](#contas-do-claude-code). Cada aba nova do
+workspace recebe as variáveis da conta, como `CLAUDE_CONFIG_DIR`. Assim um `claude` digitado em
+qualquer aba usa essa conta. A conta de `lk claude --account` vale mais.
+
+**A pasta de cada terminal.** O terminal informa a pasta atual ao lkterm por uma sequência de
+escape (OSC 7). Sem ela, a aba volta na pasta em que abriu. Para o zsh, no fim do `~/.zshrc`:
+
+```zsh
+_lkterm_cwd() {
+  local seq=$'\e]7;file://'"${HOST}${PWD}"$'\a'
+  if [[ -n "$TMUX" ]]; then
+    printf '\ePtmux;\e%s\e\\' "$seq"
+  else
+    printf '%s' "$seq"
+  fi
+}
+autoload -Uz add-zsh-hook
+add-zsh-hook precmd _lkterm_cwd
+```
+
+Dentro do tmux, a sequência só passa com `set -g allow-passthrough on` no `~/.tmux.conf`.
+
+Para o PowerShell, no fim do perfil (`$PROFILE`):
+
+```powershell
+if (-not $global:LktermPrompt) {
+    $global:LktermPrompt = $function:prompt
+    function global:prompt {
+        $location = $executionContext.SessionState.Path.CurrentLocation
+        if ($location.Provider.Name -eq 'FileSystem') {
+            $path = $location.ProviderPath -replace '\\', '/'
+            [Console]::Write("$([char]27)]7;file://$env:COMPUTERNAME/$path$([char]7)")
+        }
+        & $global:LktermPrompt
+    }
+}
+```
+
+**Um Claude que caiu.** Quando o programa de uma aba termina com erro e o Claude dela não
+encerrou a sessão, a aba dorme em vez de fechar. Isso acontece, por exemplo, com
+`wsl --shutdown`. Abra a aba para continuar a conversa. Os workspaces e a volta do Claude
+precisam dos [hooks](#abas-do-claude-que-dormem).
+
+Cada workspace é um arquivo JSON em `%APPDATA%\lkterm\workspaces` (no Linux,
+`~/.config/lkterm/workspaces`).
+
 ## Configurações
 
 `Ctrl+,` ou a linha "configurações" no fim da barra abre a página. `Esc` volta para a aba.
@@ -301,6 +374,10 @@ por exemplo uma distribuição removida, vale o primeiro da lista.
 
 **Abas do Claude.** O tempo que uma aba com o Claude parado espera, fora da tela, antes de
 dormir: Nunca, 10 min, 30 min, 1 h ou 2 h. O padrão é 30 min.
+
+**Workspaces.** A lista dos workspaces, com um botão "Apagar" em cada um. Apagar não fecha
+nenhuma aba: as abas desta janela só deixam de ser salvas. Um workspace aberto em outra janela
+não é apagado.
 
 **Atualização.** "Procurar atualização" pergunta ao GitHub qual é a versão mais nova. Se houver
 uma, "Atualizar" baixa o instalador, confere o SHA-256 dele e instala sem perguntas. A procura
@@ -640,6 +717,7 @@ src/                  a janela (binário lkterm)
   app/shortcut.rs     atalhos de teclado
   app/remote.rs       pedidos do comando lk
   app/sleep.rs        abas do Claude que dormem e acordam
+  app/workspace.rs    salvar e abrir de novo as abas de um workspace
   app/settings.rs     página de configurações: terminal padrão, sono, atualizar e desinstalar
   app/icon.rs         ícone da janela
   app/tests.rs        testes que usam a janela sem tela
@@ -650,6 +728,7 @@ src/                  a janela (binário lkterm)
     profile.rs        perfis e distribuições do WSL
     launch.rs         programa e ambiente de cada aba
     prefs.rs          zoom, largura da barra, terminal padrão e sono, salvos em arquivo
+    workspace.rs      o arquivo de cada workspace
     update.rs         procura, baixa e instala uma versão nova
     install.rs        como esta cópia foi instalada, e o desinstalador
   view/               partes da tela
@@ -665,9 +744,9 @@ src/                  a janela (binário lkterm)
   theme.rs            cores e fonte
 crates/               pacotes próprios; a pasta tem o nome do pacote
   lk/                 o comando lk
-  lkterm_ipc/         protocolo, cliente e servidor do canal local
+  lkterm_ipc/         protocolo, cliente e servidor do canal local, e o arquivo de contas
 vendor/               código de terceiros com mudanças
-  iced_term/          fork do widget de terminal
+  iced_term/          fork do widget de terminal; lê a pasta atual (OSC 7)
   iced_tiny_skia/     renderizador do iced com duas correções
 tests/renderer.rs     teste do renderizador: redesenhar uma parte não muda o resto
 assets/               ícone: desenhos, .png, .ico e o arquivo de recursos do Windows

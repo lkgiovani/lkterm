@@ -19,23 +19,16 @@ pub struct Launch {
     pub env: BTreeMap<String, String>,
     /// The program is the interactive shell of a profile.
     pub shell: bool,
+    /// The start directory as the caller gave it. A tab of WSL has it in
+    /// its arguments, not in `cwd`.
+    pub dir: Option<String>,
 }
 
 impl Launch {
-    /// `lkterm -e <program> [args...]` runs that program in the first tab.
-    pub fn from_args() -> Option<Self> {
-        let mut args = std::env::args().skip(1);
-        if args.next().as_deref() != Some("-e") {
-            return None;
-        }
-        let command: Vec<String> = args.collect();
-
-        Self::command(&command, None)
-    }
-
     /// Runs `command` as it is. `None`: the command is empty.
     pub fn command(command: &[String], cwd: Option<PathBuf>) -> Option<Self> {
         let (program, args) = command.split_first()?;
+        let dir = cwd.as_ref().map(|dir| dir.to_string_lossy().into_owned());
 
         Some(Self {
             program: program.clone(),
@@ -44,6 +37,7 @@ impl Launch {
             title: program_name(program),
             env: BTreeMap::new(),
             shell: false,
+            dir,
         })
     }
 
@@ -60,6 +54,38 @@ impl Launch {
             working_directory: self.cwd.clone().or_else(std::env::home_dir),
             env: environment(id, &self.env),
         }
+    }
+}
+
+/// What the command line of lkterm asks for:
+/// `lkterm [--workspace NAME] [-e PROGRAM ARGS...]`.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct StartArgs {
+    /// The workspace to open.
+    pub workspace: Option<String>,
+    /// The program of the first tab.
+    pub launch: Option<Launch>,
+}
+
+impl StartArgs {
+    pub fn of_process() -> Self {
+        Self::parse(std::env::args().skip(1))
+    }
+
+    /// Reads the arguments, without the name of the program.
+    pub fn parse(args: impl IntoIterator<Item = String>) -> Self {
+        let mut args = args.into_iter().peekable();
+        let mut start = Self::default();
+        if args.peek().map(String::as_str) == Some("--workspace") {
+            args.next();
+            start.workspace = args.next();
+        }
+        if args.next().as_deref() == Some("-e") {
+            let command: Vec<String> = args.collect();
+            start.launch = Launch::command(&command, None);
+        }
+
+        start
     }
 }
 
@@ -200,6 +226,23 @@ mod tests {
         assert_eq!(settings.working_directory, Some(PathBuf::from("/tmp")));
         assert_eq!(settings.env.get(ENV_NODE).map(String::as_str), Some("7"));
         assert!(settings.env.contains_key(ENV_SOCKET));
+    }
+
+    #[test]
+    fn the_command_line_names_a_workspace_and_a_program() {
+        let parse = |args: &[&str]| StartArgs::parse(args.iter().map(|arg| arg.to_string()));
+
+        assert_eq!(parse(&[]), StartArgs::default());
+        let both = parse(&["--workspace", "casa", "-e", "pwsh.exe", "-NoLogo"]);
+        assert_eq!(both.workspace.as_deref(), Some("casa"));
+        let launch = both.launch.unwrap();
+        assert_eq!(
+            (launch.program.as_str(), launch.args.as_slice()),
+            ("pwsh.exe", &["-NoLogo".to_string()][..])
+        );
+        assert_eq!(parse(&["-e", "sh"]).workspace, None);
+        assert_eq!(parse(&["--workspace", "casa"]).launch, None);
+        assert_eq!(parse(&["sh"]), StartArgs::default());
     }
 
     #[test]

@@ -204,6 +204,18 @@ impl App {
                 Ok(task) => (Response::Done, task),
                 Err(message) => (Response::Error { message }, Task::none()),
             },
+            Request::Workspace => {
+                let text = self
+                    .workspace
+                    .as_ref()
+                    .map(|workspace| workspace.name.clone())
+                    .unwrap_or_default();
+                (Response::Text { text }, Task::none())
+            }
+            Request::Raise => (
+                Response::Done,
+                iced::window::latest().and_then(iced::window::gain_focus),
+            ),
         }
     }
 

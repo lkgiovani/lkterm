@@ -1,4 +1,4 @@
-//! The configuration file of `lk`.
+//! The configuration file of `lk` and of the window.
 //!
 //! `%APPDATA%\lkterm\config.json` on Windows, `~/.config/lkterm/config.json`
 //! on Linux. The user writes it. Without the file, the defaults apply.

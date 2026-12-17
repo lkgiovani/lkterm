@@ -31,6 +31,8 @@ pub struct Prefs {
     /// Minutes that a tab with Claude waits, out of sight, before it
     /// sleeps. 0: it never sleeps by itself.
     pub sleep_after: u32,
+    /// The workspace that a window opens when it starts without one.
+    pub last_workspace: Option<String>,
 }
 
 impl Default for Prefs {
@@ -40,6 +42,7 @@ impl Default for Prefs {
             zoom: ZOOM_DEFAULT,
             default_profile: None,
             sleep_after: SLEEP_DEFAULT,
+            last_workspace: None,
         }
     }
 }
@@ -124,18 +127,9 @@ fn limit(value: f32, (min, max): (f32, f32), fallback: f32) -> f32 {
     }
 }
 
-/// `%APPDATA%\lkterm\prefs.json` on Windows, `~/.config/lkterm/prefs.json`
-/// on Linux.
+/// `prefs.json` in the folder of lkterm.
 fn path() -> Option<PathBuf> {
-    #[cfg(windows)]
-    let base = std::env::var_os("APPDATA").map(PathBuf::from);
-    #[cfg(not(windows))]
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| Some(std::env::home_dir()?.join(".config")));
-
-    Some(base?.join("lkterm").join("prefs.json"))
+    Some(super::config_dir()?.join("prefs.json"))
 }
 
 #[cfg(test)]
@@ -194,6 +188,7 @@ mod tests {
                 zoom: 3.0,
                 default_profile: None,
                 sleep_after: SLEEP_DEFAULT,
+                last_workspace: None,
             }
         );
 
@@ -214,6 +209,7 @@ mod tests {
             zoom: 1.21,
             default_profile: Some("Ubuntu".to_string()),
             sleep_after: 60,
+            last_workspace: Some("trabalho".to_string()),
         };
         let text = serde_json::to_string(&prefs).unwrap();
 

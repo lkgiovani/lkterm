@@ -80,6 +80,12 @@ impl Agents {
         }
     }
 
+    /// The session that started last. It is the one that a new window
+    /// starts again, also while Claude works.
+    pub fn latest(&self) -> Option<&Session> {
+        self.sessions.last()
+    }
+
     /// The program of the tab ended, and its sessions with it.
     pub fn clear(&mut self) {
         self.sessions.clear();

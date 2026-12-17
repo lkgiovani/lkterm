@@ -7,8 +7,9 @@
 //! The groups do not follow the tab tree: a tab can share the screen with
 //! any other tab.
 
-use iced::widget::pane_grid::{self, Axis, Pane, Split};
+use iced::widget::pane_grid::{self, Axis, Configuration, Node, Pane, Split};
 use iced::{Rectangle, Size};
+use serde::{Deserialize, Serialize};
 
 pub use lkterm_ipc::Side;
 
@@ -31,6 +32,85 @@ impl Group {
             .into_iter()
             .filter_map(|(pane, place)| Some((*self.panes.get(pane)?, place)))
             .collect()
+    }
+}
+
+/// The places of the tabs of a group, to save and to make again.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Layout {
+    Tab(NodeId),
+    /// Two parts with a line between them. `vertical`: the line is
+    /// vertical, so `a` is at the left and `b` at the right. Otherwise `a`
+    /// is above `b`. `ratio` is the part of the space that `a` takes.
+    Split {
+        vertical: bool,
+        ratio: f32,
+        a: Box<Layout>,
+        b: Box<Layout>,
+    },
+}
+
+impl Layout {
+    /// The tabs, from the first part to the last.
+    pub fn tabs(&self) -> Vec<NodeId> {
+        match self {
+            Layout::Tab(tab) => vec![*tab],
+            Layout::Split { a, b, .. } => [a.tabs(), b.tabs()].concat(),
+        }
+    }
+
+    /// The same layout with other tabs. `None`: a tab has no new id.
+    pub fn map(&self, id: &impl Fn(NodeId) -> Option<NodeId>) -> Option<Layout> {
+        Some(match self {
+            Layout::Tab(tab) => Layout::Tab(id(*tab)?),
+            Layout::Split {
+                vertical,
+                ratio,
+                a,
+                b,
+            } => Layout::Split {
+                vertical: *vertical,
+                ratio: *ratio,
+                a: Box::new(a.map(id)?),
+                b: Box::new(b.map(id)?),
+            },
+        })
+    }
+
+    fn of(panes: &pane_grid::State<NodeId>, node: &Node) -> Option<Self> {
+        Some(match node {
+            Node::Pane(pane) => Layout::Tab(*panes.get(*pane)?),
+            Node::Split {
+                axis, ratio, a, b, ..
+            } => Layout::Split {
+                vertical: *axis == Axis::Vertical,
+                ratio: *ratio,
+                a: Box::new(Self::of(panes, a)?),
+                b: Box::new(Self::of(panes, b)?),
+            },
+        })
+    }
+
+    fn configuration(&self) -> Configuration<NodeId> {
+        match self {
+            Layout::Tab(tab) => Configuration::Pane(*tab),
+            Layout::Split {
+                vertical,
+                ratio,
+                a,
+                b,
+            } => Configuration::Split {
+                axis: if *vertical {
+                    Axis::Vertical
+                } else {
+                    Axis::Horizontal
+                },
+                ratio: *ratio,
+                a: Box::new(a.configuration()),
+                b: Box::new(b.configuration()),
+            },
+        }
     }
 }
 
@@ -120,6 +200,37 @@ impl Splits {
         if let Some(group) = self.groups.iter_mut().find(|group| group.key == key) {
             group.panes.resize(split, ratio);
         }
+    }
+
+    /// The layout of each group.
+    pub fn layouts(&self) -> Vec<Layout> {
+        self.groups
+            .iter()
+            .filter_map(|group| Layout::of(&group.panes, group.panes.layout()))
+            .collect()
+    }
+
+    /// Makes a group with this layout. A layout with fewer than two tabs,
+    /// or with a tab that has a group already, makes none.
+    pub fn add(&mut self, layout: &Layout) -> bool {
+        let tabs = layout.tabs();
+        let mut unique = tabs.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        if tabs.len() < 2
+            || unique.len() != tabs.len()
+            || tabs.iter().any(|&tab| self.find(tab).is_some())
+        {
+            return false;
+        }
+
+        self.last_key += 1;
+        self.groups.push(Group {
+            key: self.last_key,
+            panes: pane_grid::State::with_configuration(layout.configuration()),
+        });
+
+        true
     }
 
     /// The group of `tab` and the pane of the tab in it.
@@ -249,6 +360,65 @@ mod tests {
             splits.group_of(1).unwrap().key,
             splits.group_of(3).unwrap().key
         );
+    }
+
+    #[test]
+    fn a_layout_makes_the_same_groups_again() {
+        let mut splits = Splits::default();
+        splits.dock(2, 1, Side::Right);
+        splits.dock(3, 2, Side::Below);
+        splits.dock(5, 4, Side::Left);
+        let key = splits.group_of(1).unwrap().key;
+        let Node::Split { id, .. } = *splits.group_of(1).unwrap().panes.layout() else {
+            panic!("a group has a split");
+        };
+        splits.resize(key, id, 0.3);
+
+        let layouts = splits.layouts();
+        assert_eq!(
+            layouts[0],
+            Layout::Split {
+                vertical: true,
+                ratio: 0.3,
+                a: Box::new(Layout::Tab(1)),
+                b: Box::new(Layout::Split {
+                    vertical: false,
+                    ratio: 0.5,
+                    a: Box::new(Layout::Tab(2)),
+                    b: Box::new(Layout::Tab(3)),
+                }),
+            }
+        );
+
+        // The tabs of a new window have other ids.
+        let mut again = Splits::default();
+        for layout in &layouts {
+            let moved = layout.map(&|tab| Some(tab + 10)).unwrap();
+            assert!(again.add(&moved));
+        }
+        assert_eq!(again.shown_with(11), [11, 12, 13]);
+        assert_eq!(again.shown_with(14), [15, 14]);
+        assert_eq!(
+            again.layouts()[0].map(&|tab| Some(tab - 10)).unwrap(),
+            layouts[0]
+        );
+    }
+
+    #[test]
+    fn a_layout_that_does_not_fit_makes_no_group() {
+        let mut splits = Splits::default();
+        assert!(!splits.add(&Layout::Tab(1)));
+        splits.dock(2, 1, Side::Right);
+        let pair = |a, b| Layout::Split {
+            vertical: true,
+            ratio: 0.5,
+            a: Box::new(Layout::Tab(a)),
+            b: Box::new(Layout::Tab(b)),
+        };
+
+        assert!(!splits.add(&pair(1, 3)));
+        assert!(!splits.add(&pair(4, 4)));
+        assert!(splits.add(&pair(3, 4)));
     }
 
     #[test]

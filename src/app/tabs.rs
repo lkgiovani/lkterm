@@ -30,6 +30,11 @@ impl App {
             .tree
             .add(parent)
             .ok_or_else(|| "the parent tab does not exist".to_string())?;
+        // The account of the workspace comes first. A variable of the
+        // launch, such as the account of `lk claude --account`, wins.
+        let mut env = self.workspace_env();
+        env.extend(launch.env);
+        let launch = Launch { env, ..launch };
 
         let term = match self.start(id, &launch) {
             Ok(term) => term,
@@ -46,16 +51,19 @@ impl App {
 
     /// Starts the program of `launch` in a terminal for the tab `id`.
     pub(super) fn start(&self, id: NodeId, launch: &Launch) -> Result<Terminal, String> {
-        let settings = Settings {
-            backend: launch.settings(id),
-            font: FontSettings {
-                font_type: theme::font(),
-                ..FontSettings::default()
-            },
-            theme: ThemeSettings::new(Box::new(theme::midnight_purple())),
-        };
-        let mut term = Terminal::new(id, settings)
+        let term = Terminal::new(id, terminal_settings(id, launch))
             .map_err(|error| format!("cannot start '{}': {error}", launch.program))?;
+
+        Ok(self.prepare(term))
+    }
+
+    /// A terminal for the tab `id` without a program, for a tab that is
+    /// asleep from the start.
+    pub(super) fn start_asleep(&self, id: NodeId, launch: &Launch) -> Terminal {
+        self.prepare(Terminal::detached(id, terminal_settings(id, launch)))
+    }
+
+    fn prepare(&self, mut term: Terminal) -> Terminal {
         // The terminal has its own actions for the shortcut keys: it sends
         // control characters to the shell. Turn those actions off.
         term.handle(iced_term::Command::AddBindings(
@@ -65,7 +73,7 @@ impl App {
             term.resize(layout);
         }
 
-        Ok(term)
+        term
     }
 
     /// Opens the shell of a profile from the window, and shows it. A failure
@@ -242,11 +250,24 @@ impl App {
     }
 
     /// The program of a tab ended.
-    fn on_exit(&mut self, id: NodeId) -> Task<Message> {
+    pub(super) fn on_exit(&mut self, id: NodeId) -> Task<Message> {
         let has_children = self.tree.has_children(id);
         let Some(tab) = self.tabs.get_mut(&id) else {
             return Task::none();
         };
+        // A Claude that ended with an error and without the end of its
+        // session was stopped from outside, for example by `wsl --shutdown`.
+        // The tab sleeps: it can start the conversation again. A shell that
+        // the user ends with `exit` closes its tab as before.
+        if tab.exit_code != Some(0)
+            && let Some(session) = tab.agents.latest().cloned()
+        {
+            tab.term.stop();
+            tab.state = NodeState::Sleeping;
+            tab.asleep = Some(session);
+            tab.agents.clear();
+            return Task::none();
+        }
         tab.state = NodeState::Exited {
             code: tab.exit_code,
         };
@@ -260,5 +281,16 @@ impl App {
         } else {
             self.close(id)
         }
+    }
+}
+
+fn terminal_settings(id: NodeId, launch: &Launch) -> Settings {
+    Settings {
+        backend: launch.settings(id),
+        font: FontSettings {
+            font_type: theme::font(),
+            ..FontSettings::default()
+        },
+        theme: ThemeSettings::new(Box::new(theme::midnight_purple())),
     }
 }
