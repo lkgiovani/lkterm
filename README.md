@@ -160,7 +160,7 @@ no mesmo lugar: dividir a tela não move nenhuma aba.
 | Filha nova abaixo | `Ctrl+Shift+O`, ou Dividir abaixo no menu. |
 | Aba que já existe, com o mouse | Arraste a aba da barra para a tela e solte em um lado de uma parte. |
 | Aba que já existe, pelo menu | Botão direito nela, na barra: Mostrar à direita da aba atual, ou Mostrar abaixo da aba atual. |
-| Tirar uma aba da divisão | Tirar da divisão, no menu. A aba volta a aparecer sozinha. |
+| Tirar uma aba da divisão | Tirar da divisão, no menu. A aba sai da tela, e as outras continuam divididas. |
 | Mudar o tamanho | Arraste a linha entre duas partes. |
 
 **Arrastar para a tela.** Segure o botão esquerdo em uma aba da barra e leve o mouse para
@@ -179,6 +179,19 @@ mais perto do mouse fica roxa: a aba arrastada entra ali quando você solta, e r
   Uma aba fora da divisão aparece sozinha.
 - Uma divisão pode ser dividida de novo. Cada aba fica em uma divisão só.
 - Quando uma aba da divisão fecha, as outras ficam com o espaço dela.
+- Uma aba tirada da divisão continua aberta. Clique nela, na barra, para ver a aba sozinha.
+  A aba que ficou com o espaço dela recebe as teclas.
+
+## Roda do mouse
+
+| Programa da aba | O que a roda faz |
+| --- | --- |
+| Shell, ou programa que escreve linha por linha | Mostra as linhas que já saíram da tela. |
+| Programa de tela cheia que pediu o mouse, como o Claude Code | A roda vai para o programa. Ele rola o próprio texto. |
+| Programa de tela cheia que não pediu o mouse, como o `less` | O programa recebe seta para cima e seta para baixo. |
+
+Com `Shift`, a roda mostra as linhas do próprio terminal, também quando o programa pediu o mouse.
+Um programa de tela cheia não deixa linhas no terminal, então ali o `Shift` não muda nada.
 
 ## Tamanho
 
