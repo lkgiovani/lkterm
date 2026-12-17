@@ -85,6 +85,9 @@ A barra à esquerda mostra a árvore. Cada linha tem o estado, o número e o tí
 | `✓` cinza | O programa terminou com código 0. |
 | `✗` vermelho | O programa terminou com outro código. |
 
+Uma aba que está em uma divisão tem, no fim da linha, o desenho de uma janela com duas partes.
+Veja [Tela dividida](#tela-dividida).
+
 | Atalho | Ação |
 | --- | --- |
 | `Ctrl+Shift+T` | Nova aba no nível de cima, com o perfil padrão. |
@@ -178,6 +181,9 @@ mais perto do mouse fica roxa: a aba arrastada entra ali quando você solta, e r
 - A filha nova usa o perfil da aba mãe.
 - Clique em qualquer aba da divisão, na barra, e a divisão inteira volta para a tela.
   Uma aba fora da divisão aparece sozinha.
+- Na barra, cada aba da divisão tem o desenho de uma janela com duas partes, no fim da linha.
+  O desenho fica lá também quando a divisão não está na tela. Pare o mouse nele para ver
+  com quais abas ela divide a tela.
 - Uma divisão pode ser dividida de novo. Cada aba fica em uma divisão só.
 - Quando uma aba da divisão fecha, as outras ficam com o espaço dela.
 - Uma aba tirada da divisão continua aberta. Clique nela, na barra, para ver a aba sozinha.
