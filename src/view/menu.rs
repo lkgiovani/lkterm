@@ -956,7 +956,12 @@ mod tests {
         let lines = workspace_lines(Page::Main, &workspaces(Some("pessoal"), &["casa"]));
         assert_eq!(
             labels(&lines),
-            ["estudos", "pessoal -", "Novo workspace…", "Conta do Claude…"]
+            [
+                "estudos",
+                "pessoal -",
+                "Novo workspace…",
+                "Conta do Claude…"
+            ]
         );
         assert!(matches!(
             &lines[0],
