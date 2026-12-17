@@ -35,6 +35,7 @@
 | **Mover e renomear** | Arraste uma aba para outro lugar da árvore: filha de outra aba, antes ou depois dela. Uma aba filha vira aba principal, e uma aba principal vira filha. O título de cada aba é seu para mudar. |
 | **Comando `lk`** | Um programa dentro de uma aba cria, lê, espera e fecha outras abas. Assim um agente, como o Claude Code, roda tarefas em abas filhas e lê o resultado. |
 | **Claude em abas filhas** | `lk claude "tarefa"` abre um Claude Code novo em uma aba filha. `lk ask` conversa com ele e devolve só a resposta, para gastar poucos tokens. Um arquivo dá nome às contas. |
+| **Abas do Claude dormem** | Uma aba com o Claude parado e fora da tela dorme depois de 30 minutos. O programa fecha e libera a memória. Quando você abre a aba, o Claude volta na mesma conversa. |
 | **Perfis** | PowerShell e cada distribuição Linux do WSL. Cada perfil tem um número e um atalho. Você escolhe nas configurações qual deles abre em uma aba nova. |
 | **Menu do botão direito** | No terminal: copiar, colar, dividir, renomear e fechar. Na barra: nova aba, nova filha, escolher o terminal, dividir, renomear, mover, subir, descer e fechar a aba clicada. |
 | **Zoom e barra ajustável** | `Ctrl` `+` e `Ctrl` `-` mudam o tamanho de tudo. O mouse muda a largura da barra. O lkterm guarda os dois valores. |
@@ -84,6 +85,7 @@ A barra à esquerda mostra a árvore. Cada linha tem o estado, o número e o tí
 | `●` verde | A aba imprimiu algo que você ainda não viu. |
 | `✓` cinza | O programa terminou com código 0. |
 | `✗` vermelho | O programa terminou com outro código. |
+| `z` cinza | A aba dorme. Clique nela para acordar. Veja [Abas do Claude que dormem](#abas-do-claude-que-dormem). |
 
 Uma aba que está em uma divisão tem, no fim da linha, o desenho de uma janela com duas partes.
 Veja [Tela dividida](#tela-dividida).
@@ -222,7 +224,7 @@ A barra vai de 120 a 600 de largura.
 Durante o arraste só a barra se mexe. O terminal muda de largura uma vez, quando você solta.
 Assim o programa da aba recebe um tamanho novo, e não um para cada passo do mouse.
 
-O lkterm guarda o zoom, a largura da barra e o terminal padrão em `%APPDATA%\lkterm\prefs.json`
+O lkterm guarda o zoom, a largura da barra, o terminal padrão e o tempo de sono das abas em `%APPDATA%\lkterm\prefs.json`
 (`~/.config/lkterm/prefs.json` no Linux) e usa os mesmos valores na próxima abertura.
 
 ## Copiar e colar
@@ -268,6 +270,9 @@ Em uma aba da barra:
 | Dividir à direita / Dividir abaixo | Na aba atual: abre uma filha nova e mostra as duas juntas. |
 | Mostrar à direita da aba atual / Mostrar abaixo da aba atual | Em outra aba: ela divide a tela com a aba atual. |
 | Tirar da divisão | Tira a aba da divisão. As outras continuam juntas. Só aparece em uma aba dividida. |
+| Dormir | Fecha o Claude da aba e guarda o texto. Só aparece em uma aba com Claude. Fica cinza enquanto o Claude trabalha. |
+| Acordar | Abre de novo o Claude da aba, na mesma conversa. Só aparece em uma aba que dorme. |
+| Dormir com as filhas | Faz dormir a aba e cada filha com o Claude parado. Só aparece quando uma filha pode dormir. |
 | Renomear aba | Abre o campo do título. |
 | Mover para outra aba… | Depois, clique na aba que vai ser a mãe. |
 | Tornar aba principal | Leva a aba para o nível de cima. Fica cinza em uma aba que já está lá. |
@@ -293,6 +298,9 @@ O item Colar cola texto. Para uma imagem no Claude Code, use `Alt+V`.
 primeira aba da janela, o botão `+` da barra e `Ctrl+Shift+T`. Uma aba filha abre com o
 terminal da aba mãe. O lkterm guarda a escolha pelo nome do perfil. Se esse perfil sumir,
 por exemplo uma distribuição removida, vale o primeiro da lista.
+
+**Abas do Claude.** O tempo que uma aba com o Claude parado espera, fora da tela, antes de
+dormir: Nunca, 10 min, 30 min, 1 h ou 2 h. O padrão é 30 min.
 
 **Atualização.** "Procurar atualização" pergunta ao GitHub qual é a versão mais nova. Se houver
 uma, "Atualizar" baixa o instalador, confere o SHA-256 dele e instala sem perguntas. A procura
@@ -350,6 +358,9 @@ lk close ID
 lk move ID (--parent ID | --root | --before ID | --after ID)
 lk focus ID
 lk title TITULO [--id ID]
+lk sleep ID [--branch]
+lk wake ID
+lk hook
 lk id
 ```
 
@@ -372,6 +383,9 @@ lk id
 - `close` fecha a aba e todas as filhas.
 - `move` leva a aba, com as filhas dela, para outro lugar da árvore: última filha de `--parent`,
   fim do nível de cima com `--root`, ou logo antes ou depois de outra aba com `--before` e `--after`.
+- `sleep` faz a aba dormir. Com `--branch`, as filhas com o Claude parado dormem também.
+- `wake` acorda a aba.
+- `hook` é para os hooks do Claude Code. Veja [Abas do Claude que dormem](#abas-do-claude-que-dormem).
 
 Exemplo, um pai que roda duas tarefas e lê o resultado:
 
@@ -456,6 +470,50 @@ Copie o [`config.example.json`](config.example.json) e mude os nomes:
 ```
 lk claude --account trabalho "revise o PR aberto"
 ```
+
+### Abas do Claude que dormem
+
+Cada Claude Code ocupa uns 200 MB de memória, mesmo parado. Uma aba com o Claude parado dorme:
+
+- O programa da aba fecha, e a memória volta para o sistema.
+- A aba fica na árvore, com a marca `z`, e guarda o texto da tela.
+- Quando você abre a aba, ela acorda: o lkterm roda `claude --resume` com a mesma conversa,
+  na mesma pasta e na mesma conta. Uma aba que era um shell com o Claude dentro volta para o
+  shell quando o Claude termina.
+
+Uma aba dorme sozinha quando tudo isto vale:
+
+- O Claude terminou a resposta e espera você.
+- A aba está fora da tela. Uma aba que divide a tela com a aba atual está na tela.
+- Ninguém mexeu nela pelo tempo das [Configurações](#configurações): 30 minutos no padrão.
+  Saída nova, uma tecla e um `lk read`, `lk ask` ou `lk wait` nela contam como uso.
+- A aba tem um Claude só.
+
+Para fazer dormir na hora, use o botão direito na aba ou `lk sleep ID`. Uma aba dormindo na
+tela mostra um aviso com o botão Acordar. Um `lk send` ou `lk ask` com texto para uma aba que
+dorme acorda a aba e dá erro: mande de novo quando o Claude estiver pronto.
+
+O lkterm sabe da conversa pelos hooks do Claude Code. Coloque isto no `settings.json` de cada
+conta (`~/.claude/settings.json`, ou o da pasta de `CLAUDE_CONFIG_DIR`). Se o arquivo já tem
+`hooks`, junte as listas:
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "lk hook >/dev/null 2>&1 || true" }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "lk hook >/dev/null 2>&1 || true" }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "lk hook >/dev/null 2>&1 || true" }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "lk hook >/dev/null 2>&1 || true" }] }]
+  }
+}
+```
+
+- `lk hook` lê o que o Claude Code passa ao hook e avisa a aba: sessão nova, prompt,
+  resposta pronta, fim da sessão. Ele não imprime nada.
+- Fora do lkterm, ele não faz nada.
+- O `|| true` protege o Claude quando o `lk` não existe ou é de uma versão sem `hook`.
+- Um Claude aberto antes dos hooks não dorme até mandar o primeiro prompt.
+- A aba volta com `claude --resume`. Argumentos do começo, como `--model`, não voltam.
 
 ### No WSL
 
@@ -581,21 +639,24 @@ src/                  a janela (binário lkterm)
   app/arrange.rs      mover, renomear e dividir a tela
   app/shortcut.rs     atalhos de teclado
   app/remote.rs       pedidos do comando lk
-  app/settings.rs     página de configurações: terminal padrão, atualizar e desinstalar
+  app/sleep.rs        abas do Claude que dormem e acordam
+  app/settings.rs     página de configurações: terminal padrão, sono, atualizar e desinstalar
   app/icon.rs         ícone da janela
   app/tests.rs        testes que usam a janela sem tela
   data/               dados e regras, sem desenho
     tree.rs           a árvore de abas
+    agent.rs          as sessões do Claude de cada aba, pelos hooks
     split.rs          as abas que dividem a tela
     profile.rs        perfis e distribuições do WSL
     launch.rs         programa e ambiente de cada aba
-    prefs.rs          zoom, largura da barra e terminal padrão, salvos em arquivo
+    prefs.rs          zoom, largura da barra, terminal padrão e sono, salvos em arquivo
     update.rs         procura, baixa e instala uma versão nova
     install.rs        como esta cópia foi instalada, e o desinstalador
   view/               partes da tela
     sidebar.rs        a barra com a árvore e a marca de divisão
     menu.rs           menu do botão direito e a página de escolher o terminal
     welcome.rs        tela sem abas
+    asleep.rs         aviso sobre o terminal de uma aba que dorme
     settings.rs       página de configurações
   widget/             widgets que o iced não tem
     context_area.rs   área que informa onde o botão direito foi apertado
