@@ -31,7 +31,7 @@
 | | |
 |---|---|
 | **Abas em árvore** | Uma aba abre abas filhas, e as filhas também. A barra mostra a árvore e o estado de cada aba: rodando, com saída nova, terminou bem ou terminou com erro. |
-| **Tela dividida** | Uma aba divide a tela com uma filha nova, ao lado ou abaixo. Uma aba que já existe também entra na divisão. O mouse muda o tamanho de cada parte. |
+| **Tela dividida** | Uma aba divide a tela com uma filha nova, ao lado ou abaixo. Arraste qualquer aba da barra para a tela e solte no lado que quiser: esquerda, direita, cima ou baixo de cada parte. O mouse também muda o tamanho de cada parte. |
 | **Mover e renomear** | Arraste uma aba para outro lugar da árvore: filha de outra aba, antes ou depois dela. Uma aba filha vira aba principal, e uma aba principal vira filha. O título de cada aba é seu para mudar. |
 | **Comando `lk`** | Um programa dentro de uma aba cria, lê, espera e fecha outras abas. Assim um agente, como o Claude Code, roda tarefas em abas filhas e lê o resultado. |
 | **Claude em abas filhas** | `lk claude "tarefa"` abre um Claude Code novo em uma aba filha. `lk ask` conversa com ele e devolve só a resposta, para gastar poucos tokens. Um arquivo dá nome às contas. |
@@ -130,7 +130,8 @@ onde a aba vai ficar:
 - Para tirar uma filha da mãe, solte no espaço livre abaixo das abas. Ela vira aba principal,
   no fim. Para escolher o lugar, solte na borda de uma aba principal.
 - Uma aba não entra no próprio ramo: sobre ela e sobre as filhas dela não aparece marca.
-- `Esc` cancela. Soltar fora da barra também não muda nada.
+- `Esc` cancela. Soltar sobre o título da barra também não muda nada.
+- Soltar sobre a tela não move a aba na árvore: divide a tela. Veja [Tela dividida](#tela-dividida).
 - Um clique sem arrastar continua selecionando a aba.
 
 **Subir e descer.** `Ctrl+Shift+PgUp` e `Ctrl+Shift+PgDn`, ou os itens Mover para cima e
@@ -157,9 +158,20 @@ no mesmo lugar: dividir a tela não move nenhuma aba.
 | --- | --- |
 | Filha nova à direita | `Ctrl+Shift+E`, ou Dividir à direita no menu. |
 | Filha nova abaixo | `Ctrl+Shift+O`, ou Dividir abaixo no menu. |
-| Aba que já existe | Botão direito nela, na barra: Mostrar à direita da aba atual, ou Mostrar abaixo da aba atual. |
+| Aba que já existe, com o mouse | Arraste a aba da barra para a tela e solte em um lado de uma parte. |
+| Aba que já existe, pelo menu | Botão direito nela, na barra: Mostrar à direita da aba atual, ou Mostrar abaixo da aba atual. |
 | Tirar uma aba da divisão | Tirar da divisão, no menu. A aba volta a aparecer sozinha. |
 | Mudar o tamanho | Arraste a linha entre duas partes. |
+
+**Arrastar para a tela.** Segure o botão esquerdo em uma aba da barra e leve o mouse para
+a tela. Cada aba que está na tela tem quatro lados: esquerda, direita, cima e baixo. A metade
+mais perto do mouse fica roxa: a aba arrastada entra ali quando você solta, e recebe as teclas.
+
+- Com uma aba sozinha na tela, o primeiro arrasto cria a divisão.
+- Uma aba que já está na divisão também é arrastada, pela barra, para outro lado de outra parte.
+- Uma aba que vem de outra divisão sai de lá.
+- A parte da própria aba arrastada não é um lugar para ela: ali não aparece marca.
+- `Esc` cancela.
 
 - A parte com a moldura roxa recebe as teclas. Um clique em outra parte muda isso.
 - A filha nova usa o perfil da aba mãe.
@@ -287,8 +299,8 @@ O `lk` controla a árvore de dentro de uma aba. Ele fica na mesma pasta do `lkte
 e o lkterm coloca essa pasta no `PATH` de cada aba.
 
 ```
-lk spawn [--title T] [--profile P] [--cwd DIR] [--parent ID | --root] [--split right|below] [--focus] [-- programa args]
-lk claude [--account NOME] [--title T] [--profile P] [--cwd DIR] [--parent ID | --root] [--split right|below] [--focus] [tarefa] [-- args]
+lk spawn [--title T] [--profile P] [--cwd DIR] [--parent ID | --root] [--split right|below|left|above] [--focus] [-- programa args]
+lk claude [--account NOME] [--title T] [--profile P] [--cwd DIR] [--parent ID | --root] [--split right|below|left|above] [--focus] [tarefa] [-- args]
 lk ask ID [--idle SEGUNDOS] [--timeout SEGUNDOS] [--lines N] [texto]
 lk profiles
 lk list [--json]
@@ -305,7 +317,8 @@ lk id
 - `spawn` cria uma filha da aba onde ele roda e imprime o número da aba nova.
   A aba nova abre em segundo plano. Ela usa o perfil da aba mãe, ou o de `--profile`.
   Sem programa, ela abre o shell do perfil.
-  Com `--split right` ou `--split below`, a aba nova divide a tela com a mãe.
+  Com `--split`, a aba nova divide a tela com a mãe e fica no lado pedido:
+  `right`, `below`, `left` ou `above`.
   As teclas continuam onde estavam.
 - `claude` abre uma filha com um Claude Code novo e imprime o número da aba.
   A tarefa é a primeira mensagem para ele.
@@ -547,13 +560,15 @@ src/                  a janela (binário lkterm)
   widget/             widgets que o iced não tem
     context_area.rs   área que informa onde o botão direito foi apertado
     drag_area.rs      área que o usuário arrasta, e a marca do lugar de soltar
+    drop_layer.rs     lugares da tela para soltar o que é arrastado
   theme.rs            cores e fonte
 crates/               pacotes próprios; a pasta tem o nome do pacote
   lk/                 o comando lk
   lkterm_ipc/         protocolo, cliente e servidor do canal local
 vendor/               código de terceiros com mudanças
   iced_term/          fork do widget de terminal
-  iced_tiny_skia/     renderizador do iced com uma correção
+  iced_tiny_skia/     renderizador do iced com duas correções
+tests/renderer.rs     teste do renderizador: redesenhar uma parte não muda o resto
 assets/               ícone: desenhos, .png, .ico e o arquivo de recursos do Windows
 config.example.json   exemplo do arquivo de contas do lk claude
 docs/                 imagens deste README
@@ -574,8 +589,9 @@ A organização segue projetos conhecidos em Rust:
 - Código de terceiros separado do código próprio: [wezterm](https://github.com/wezterm/wezterm)
   usa `deps/` para isso.
 
-`vendor/iced_tiny_skia` é uma cópia do renderizador do iced, com uma correção: desenhar texto
-com a tela cheia era lento. Veja o README de lá. Ela não faz parte do workspace.
+`vendor/iced_tiny_skia` é uma cópia do renderizador do iced, com duas correções: desenhar texto
+com a tela cheia era lento, e a sombra de um menu escurecia o menu a cada passagem do mouse.
+Veja o README de lá. Ela não faz parte do workspace.
 
 ## Licença
 
