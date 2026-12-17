@@ -2,3 +2,4 @@
 
 pub mod context_area;
 pub mod drag_area;
+pub mod drop_layer;

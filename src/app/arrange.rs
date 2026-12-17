@@ -10,6 +10,7 @@ use crate::data::split::Side;
 use crate::data::tree::NodeId;
 use crate::view::sidebar;
 use crate::widget::drag_area::Zone;
+use crate::widget::drop_layer::Edge;
 
 impl App {
     /// True when the tab is on screen: it is the selected one, or it shares
@@ -70,11 +71,17 @@ impl App {
 
     /// Puts `tab` on screen together with the selected tab.
     pub(super) fn show_with(&mut self, tab: NodeId, side: Side) -> Task<Message> {
-        let Some(active) = self.active else {
-            return Task::none();
-        };
-        if !self.tabs.contains_key(&tab) || !self.splits.dock(tab, active, side) {
-            return Task::none();
+        match self.active {
+            Some(active) => self.show_beside(tab, active, side),
+            None => Task::none(),
+        }
+    }
+
+    /// Puts `tab` on screen at `side` of the tab `beside`, and gives it the
+    /// keys. It leaves the split it was in.
+    pub(super) fn show_beside(&mut self, tab: NodeId, beside: NodeId, side: Side) -> Task<Message> {
+        if !self.tabs.contains_key(&tab) || !self.splits.dock(tab, beside, side) {
+            return self.focus_active();
         }
         // The split that the tab left can be at its end.
         self.fit_alone();
@@ -189,13 +196,17 @@ impl App {
     pub(super) fn landing(&self) -> Option<Landing> {
         let drag = self.drag.as_ref()?;
 
-        match drag.over {
+        match (drag.over, drag.screen) {
             // A tab does not go into its own branch. Its own lines are not
             // the free part of the tree: a drop there is no move at all.
-            Some((over, _)) if self.tree.is_inside(over, drag.tab) => None,
-            Some((over, zone)) => Some(Landing::Line(over, zone)),
-            None if drag.over_tree => Some(Landing::End),
-            None => None,
+            (Some((over, _)), _) if self.tree.is_inside(over, drag.tab) => None,
+            (Some((over, zone)), _) => Some(Landing::Line(over, zone)),
+            // A tab does not share the screen with itself.
+            (None, Some((beside, edge))) if beside != drag.tab && self.is_shown(beside) => {
+                Some(Landing::Screen(beside, edge))
+            }
+            (None, _) if drag.over_tree => Some(Landing::End),
+            (None, _) => None,
         }
     }
 
@@ -215,6 +226,17 @@ impl App {
                 }
                 Landing::Line(other, Zone::Below) => self.tree.move_beside(tab, other, true),
                 Landing::End => self.tree.move_to(tab, None),
+                // The tab comes on screen at that side, and gets the keys.
+                Landing::Screen(beside, edge) => {
+                    let side = match edge {
+                        Edge::Left => Side::Left,
+                        Edge::Right => Side::Right,
+                        Edge::Top => Side::Above,
+                        Edge::Bottom => Side::Below,
+                    };
+
+                    return self.show_beside(tab, beside, side);
+                }
             };
         }
 

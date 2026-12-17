@@ -17,7 +17,7 @@ use iced::advanced::widget::operation::{self, Outcome};
 use iced::futures::StreamExt;
 use iced::futures::executor::block_on;
 use iced::futures::task::noop_waker;
-use iced::{Event, Font, Pixels, Point, Size, mouse};
+use iced::{Event, Font, Pixels, Point, Rectangle, Size, mouse};
 use iced_test::runtime::task::into_stream;
 use iced_test::runtime::user_interface::{Cache, UserInterface};
 use iced_test::runtime::{Action, Task};
@@ -297,6 +297,43 @@ impl Window {
     /// Where the dragged tab goes when the user lets go now.
     fn drop_place(&self) -> Option<Landing> {
         self.app.landing()
+    }
+
+    /// The place of a tab on screen, in the window.
+    fn pane_of(&self, id: NodeId) -> Rectangle {
+        let left = self.app.prefs.sidebar_width + sidebar::EDGE;
+        let area = Size::new(self.size.width - left, self.size.height);
+        let group = self
+            .app
+            .active
+            .and_then(|active| self.app.splits.group_of(active));
+        let place = match group {
+            Some(group) => group
+                .places(PANE_GAP, PANE_MIN, area)
+                .into_iter()
+                .find(|&(tab, _)| tab == id)
+                .map(|(_, place)| place)
+                .unwrap_or_else(|| panic!("tab {id} is not on screen")),
+            None => Rectangle::with_size(area),
+        };
+
+        place + iced::Vector::new(left, 0.0)
+    }
+
+    /// A point of the place of a tab on screen. `across` and `down` go
+    /// from 0 to 1 in it.
+    fn in_pane(&self, id: NodeId, across: f32, down: f32) -> Point {
+        let pane = self.pane_of(id);
+
+        Point::new(pane.x + pane.width * across, pane.y + pane.height * down)
+    }
+
+    /// Drags the line of a tab to a point of the place of a tab on screen,
+    /// and lets go there.
+    fn drag_to_screen(&mut self, title: &str, onto: NodeId, across: f32, down: f32) {
+        self.grab(title);
+        self.point_at(self.in_pane(onto, across, down));
+        self.let_go();
     }
 
     /// Presses a key and lets it go.
@@ -927,8 +964,13 @@ fn the_tree_follows_the_mouse_during_a_drag() {
     window.point_at(own);
     assert_eq!(window.drop_place(), None);
 
-    // The mouse leaves the tree. A drop there moves nothing.
-    window.point_at(window.in_terminal(0.5, 0.5));
+    // The mouse leaves the tree for the tab on screen: a place there.
+    window.point_at(window.in_terminal(0.5, 0.9));
+    assert_eq!(window.drop_place(), Some(Landing::Screen(1, Edge::Bottom)));
+
+    // The title above the tree is no place. A drop there moves nothing.
+    let title = window.place_of("abas");
+    window.point_at(title);
     assert_eq!(window.drop_place(), None);
     window.let_go();
     assert!(window.app.drag.is_none());
@@ -962,6 +1004,127 @@ fn a_tab_dropped_below_the_tabs_goes_to_the_end_of_the_top_level() {
     window.point_at(window.below_the_tabs());
     window.let_go();
     assert_eq!(window.tree(), [(2, 0), (3, 0), (4, 1), (1, 0)]);
+}
+
+#[test]
+fn a_tab_dropped_on_a_side_of_the_screen_shares_the_screen() {
+    // The point of the drop in the tab on screen, the side that the tree
+    // shows for it, and where the middle of the new tab then is: at the
+    // left of the middle of the other one, or above it.
+    for (across, down, edge, left, above) in [
+        (0.9, 0.5, Edge::Right, false, false),
+        (0.1, 0.5, Edge::Left, true, false),
+        (0.5, 0.9, Edge::Bottom, false, false),
+        (0.5, 0.1, Edge::Top, false, true),
+    ] {
+        let mut window = Window::with_tabs(&["um", "dois"]);
+        let full = window.sizes[&1];
+
+        window.grab("dois");
+        window.point_at(window.in_pane(1, across, down));
+        assert_eq!(window.drop_place(), Some(Landing::Screen(1, edge)));
+        window.picture(&format!("drop-screen-{edge:?}").to_lowercase());
+        window.let_go();
+
+        assert!(window.app.drag.is_none());
+        assert_eq!(window.on_screen(), [1, 2], "{edge:?}");
+        // The tab that came on screen has the keys.
+        assert_eq!(window.app.active, Some(2));
+        assert_eq!(window.keys(), [Keys::Terminal(2)], "{edge:?}");
+        // The tree did not change: a split is not a place in the tree.
+        assert_eq!(window.tree(), [(1, 0), (2, 0)]);
+
+        let (new, other) = (window.pane_of(2).center(), window.pane_of(1).center());
+        assert_eq!(
+            (new.x < other.x, new.y < other.y),
+            (left, above),
+            "{edge:?}"
+        );
+        // Each terminal has the size of its half.
+        let half = window.sizes[&1];
+        assert!(window.have_size(&[2], half), "{edge:?}");
+        assert!(half.width < full.width || half.height < full.height);
+        assert!(half.width * half.height < full.width * full.height * 0.55);
+    }
+}
+
+#[test]
+fn a_tab_goes_to_any_side_of_any_tab_of_a_split() {
+    let mut window = Window::with_tabs(&["um", "dois", "três", "quatro"]);
+
+    // Tab 2 at the right of tab 1, then tab 3 below tab 2.
+    window.drag_to_screen("dois", 1, 0.9, 0.5);
+    window.drag_to_screen("três", 2, 0.5, 0.9);
+    assert_eq!(window.on_screen(), [1, 2, 3]);
+    assert_eq!(window.keys(), [Keys::Terminal(3)]);
+    let (one, two, three) = (window.pane_of(1), window.pane_of(2), window.pane_of(3));
+    assert!(two.x > one.center_x() && three.x > one.center_x());
+    assert!(three.y > two.center_y());
+    window.picture("drop-screen-three");
+
+    // A tab of the split goes to another place of the same split: tab 1
+    // leaves the left side and goes below tab 3.
+    window.drag_to_screen("um", 3, 0.5, 0.9);
+    assert_eq!(window.on_screen(), [2, 3, 1]);
+    assert_eq!(window.app.active, Some(1));
+    assert_eq!(window.keys(), [Keys::Terminal(1)]);
+    let (one, two, three) = (window.pane_of(1), window.pane_of(2), window.pane_of(3));
+    assert!(two.y < three.y && three.y < one.y);
+    assert!(one.x == two.x && two.x == three.x);
+    // Each terminal has the width of the full area again.
+    let width = window.sizes[&1].width;
+    assert!(width > 700.0);
+    assert!((window.sizes[&2].width - width).abs() <= 1.0);
+    assert!((window.sizes[&3].width - width).abs() <= 1.0);
+
+    // The tabs of that split go to another one, one after the other. The
+    // tab that stays alone gets the size of the full area.
+    window.click("quatro");
+    assert_eq!(window.on_screen(), [4]);
+    let full = window.sizes[&4];
+    window.drag_to_screen("dois", 4, 0.1, 0.5);
+    assert_eq!(window.on_screen(), [4, 2]);
+    assert!(window.pane_of(2).x < window.pane_of(4).x);
+    window.drag_to_screen("três", 2, 0.5, 0.1);
+    assert_eq!(window.on_screen(), [4, 2, 3]);
+    assert!(window.pane_of(3).y < window.pane_of(2).y);
+    assert_eq!(window.keys(), [Keys::Terminal(3)]);
+
+    window.click("um");
+    assert_eq!(window.on_screen(), [1]);
+    assert!(window.have_size(&[1], full));
+}
+
+#[test]
+fn a_tab_does_not_share_the_screen_with_itself() {
+    let mut window = Window::with_tabs(&["um", "dois"]);
+
+    // The tab on screen is alone there: the screen has no place for it.
+    window.grab("um");
+    window.point_at(window.in_pane(1, 0.9, 0.5));
+    assert_eq!(window.drop_place(), None);
+    window.let_go();
+    assert_eq!(window.on_screen(), [1]);
+    assert_eq!(window.keys(), [Keys::Terminal(1)]);
+
+    // In a split, the place of the dragged tab is no place for it. The
+    // places of the other tabs are.
+    window.drag_to_screen("dois", 1, 0.9, 0.5);
+    window.grab("dois");
+    window.point_at(window.in_pane(2, 0.5, 0.5));
+    assert_eq!(window.drop_place(), None);
+    window.point_at(window.in_pane(1, 0.5, 0.1));
+    assert_eq!(window.drop_place(), Some(Landing::Screen(1, Edge::Top)));
+
+    // Back over the tree, the place on screen is forgotten.
+    let line = window.in_line("um", 0.5);
+    window.point_at(line);
+    assert_eq!(window.drop_place(), Some(Landing::Line(1, Zone::Inside)));
+    window.point_at(window.in_pane(1, 0.5, 0.1));
+    window.ask(Message::Cancel);
+    assert!(window.app.drag.is_none());
+    assert_eq!(window.on_screen(), [1, 2]);
+    assert!(window.pane_of(2).x > window.pane_of(1).x);
 }
 
 #[test]

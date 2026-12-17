@@ -37,6 +37,7 @@ use crate::view::sidebar::{self, DropMark, Entry};
 use crate::view::welcome;
 use crate::view::{self};
 use crate::widget::drag_area::Zone;
+use crate::widget::drop_layer::{Edge, drop_layer};
 use remote::Call;
 use settings::Settings;
 use tab::Tab;
@@ -122,6 +123,9 @@ pub enum Message {
     },
     /// During a drag, the mouse came over the tree, or left it.
     DragOverTree(bool),
+    /// During a drag, the mouse came over a tab on screen, near this side
+    /// of it. `None`: the mouse is on no tab on screen.
+    DragOverScreen(Option<(NodeId, Edge)>),
     /// The user let go of the dragged tab.
     DragEnd,
     /// Leave the field for the title, the move of a tab, or a drag.
@@ -188,6 +192,8 @@ struct Drag {
     /// The mouse is over the tree: on a line, or on the free part below
     /// the lines.
     over_tree: bool,
+    /// The tab on screen under the mouse, and the nearest side of it.
+    screen: Option<(NodeId, Edge)>,
 }
 
 /// Where a dragged tab goes when the user lets go of it.
@@ -197,6 +203,9 @@ enum Landing {
     Line(NodeId, Zone),
     /// On the free part of the tree: the end of the top level.
     End,
+    /// On a tab on screen: the dragged tab shares the screen with it, at
+    /// this side of it. The tree does not change.
+    Screen(NodeId, Edge),
 }
 
 /// A new title for a tab, before the user accepts it.
@@ -292,7 +301,10 @@ impl App {
             }
             let drags = matches!(
                 message,
-                Message::DragOver { .. } | Message::DragOverTree(_) | Message::DragEnd
+                Message::DragOver { .. }
+                    | Message::DragOverTree(_)
+                    | Message::DragOverScreen(_)
+                    | Message::DragEnd
             );
             if !drags {
                 self.drag = None;
@@ -361,6 +373,7 @@ impl App {
                     tab,
                     over: None,
                     over_tree: false,
+                    screen: None,
                 });
                 Task::none()
             }
@@ -371,6 +384,12 @@ impl App {
             Message::DragOverTree(over) => {
                 if let Some(drag) = &mut self.drag {
                     drag.over_tree = over;
+                }
+                Task::none()
+            }
+            Message::DragOverScreen(screen) => {
+                if let Some(drag) = &mut self.drag {
+                    drag.screen = screen;
                 }
                 Task::none()
             }
@@ -532,6 +551,13 @@ impl App {
         );
 
         let mut layers = stack![terminal, sidebar];
+        // While a tab is dragged, each tab on screen is a place for it.
+        // The layer comes after the tree: the tree keeps its state.
+        if let (Some(drag), Some(shown)) = (&self.drag, shown) {
+            let places = container(self.drop_places(drag.tab, shown, landing))
+                .padding(padding::left(width + sidebar::EDGE));
+            layers = layers.push(places);
+        }
         if let Some(menu) = &self.menu {
             layers = layers.push(menu::view(menu, &self.profiles));
         }
@@ -606,6 +632,33 @@ impl App {
             hovered_split: line(ui::PURPLE),
         })
         .into()
+    }
+
+    /// The places on screen for the tab `dragged`: each tab on screen but
+    /// the dragged one. `shown` is the selected tab.
+    fn drop_places(
+        &self,
+        dragged: NodeId,
+        shown: NodeId,
+        landing: Option<Landing>,
+    ) -> Element<'_, Message> {
+        let group = self.splits.group_of(shown);
+        let places = move |size: Size| {
+            let mut places = match group {
+                Some(group) => group.places(PANE_GAP, PANE_MIN, size),
+                None => vec![(shown, iced::Rectangle::with_size(size))],
+            };
+            // A tab does not go beside itself.
+            places.retain(|&(tab, _)| tab != dragged);
+
+            places
+        };
+
+        let layer = drop_layer(places, Message::DragOverScreen);
+        match landing {
+            Some(Landing::Screen(beside, edge)) => layer.mark(beside, edge, ui::ACCENT).into(),
+            _ => layer.into(),
+        }
     }
 
     /// The user pressed the right mouse button on the terminal of a tab.

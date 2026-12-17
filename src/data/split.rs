@@ -8,6 +8,7 @@
 //! any other tab.
 
 use iced::widget::pane_grid::{self, Axis, Pane, Split};
+use iced::{Rectangle, Size};
 
 pub use lkterm_ipc::Side;
 
@@ -18,6 +19,19 @@ pub struct Group {
     pub key: u64,
     /// The layout, and the tab of each pane.
     pub panes: pane_grid::State<NodeId>,
+}
+
+impl Group {
+    /// The place of each tab in an area of this size. `gap` is the space
+    /// between two panes, and `min` is the smallest side of a pane.
+    pub fn places(&self, gap: f32, min: f32, size: Size) -> Vec<(NodeId, Rectangle)> {
+        self.panes
+            .layout()
+            .pane_regions(gap, min, size)
+            .into_iter()
+            .filter_map(|(pane, place)| Some((*self.panes.get(pane)?, place)))
+            .collect()
+    }
 }
 
 #[derive(Default)]
