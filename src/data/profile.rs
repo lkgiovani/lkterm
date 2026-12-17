@@ -117,6 +117,9 @@ pub fn detect() -> Vec<Profile> {
     profiles
 }
 
+/// The shortcut Ctrl+Shift+<digit> exists for this number of profiles.
+pub const SHORTCUTS: usize = 9;
+
 /// The position of the profile with this name. Case does not matter.
 pub fn find(profiles: &[Profile], name: &str) -> Option<usize> {
     profiles

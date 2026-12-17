@@ -8,8 +8,8 @@ use iced_term::bindings::{Binding, BindingAction, InputKind};
 
 use super::{Message, settings};
 use crate::data::prefs::Zoom;
+use crate::data::profile::SHORTCUTS as PROFILE_SHORTCUTS;
 use crate::data::split::Side;
-use crate::view::sidebar::PROFILE_SHORTCUTS;
 
 /// All tab shortcuts use these modifiers, and no other.
 const SHORTCUT_MODIFIERS: Modifiers = Modifiers::CTRL.union(Modifiers::SHIFT);

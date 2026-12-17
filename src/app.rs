@@ -68,7 +68,9 @@ pub enum Message {
     /// Open the shell of a profile in a new tab below `parent`.
     NewChild {
         parent: NodeId,
-        profile: usize,
+        /// Position in the profile list. `None`: the profile of the
+        /// parent.
+        profile: Option<usize>,
     },
     /// Close the tab on screen and all tabs below it.
     CloseActive,
@@ -146,6 +148,8 @@ pub enum Message {
     Zoom(Zoom),
     /// Close the menu of the right mouse button.
     MenuClose,
+    /// Show another page of the open menu.
+    MenuPage(menu::Page),
     /// Copy the selected text of the tab on screen.
     Copy,
     /// Paste the text of the clipboard into the tab on screen.
@@ -289,8 +293,11 @@ impl App {
                     settings::Message::Checked(_) | settings::Message::Installed(_)
                 )
         );
+        // The menu that this action closes. One action shows it again,
+        // with another page.
+        let mut closed_menu = None;
         if from_user {
-            self.menu = None;
+            closed_menu = self.menu.take();
             // An action ends the rename and the move too. The actions that
             // are a step of one of them do not end that one.
             if !matches!(message, Message::RenameInput(_) | Message::RenameSubmit) {
@@ -344,7 +351,7 @@ impl App {
                 let parent = if child { self.active } else { None };
                 self.open_shell(profile, parent)
             }
-            Message::NewChild { parent, profile } => self.open_shell(Some(profile), Some(parent)),
+            Message::NewChild { parent, profile } => self.open_shell(profile, Some(parent)),
             Message::Close(id) => self.close(id),
             Message::Split { tab, side } => self.split(tab.or(self.active), side),
             Message::ShowWith { tab, side } => self.show_with(tab, side),
@@ -438,6 +445,10 @@ impl App {
                 Task::none()
             }
             Message::MenuClose => Task::none(),
+            Message::MenuPage(page) => {
+                self.menu = closed_menu.map(|menu| Menu { page, ..menu });
+                Task::none()
+            }
             Message::Copy => self.copy(),
             Message::Paste => iced::clipboard::read().map(Message::Pasted),
             Message::Pasted(text) => {
@@ -542,7 +553,6 @@ impl App {
         let terminal = container(terminal).padding(padding::left(width + sidebar::EDGE));
         let sidebar = sidebar::view(
             entries,
-            &self.profiles,
             self.sidebar_drag.unwrap_or(width),
             self.sidebar_drag.is_some(),
             self.settings.open,
@@ -677,6 +687,7 @@ impl App {
                 has_children: self.tree.has_children(id),
                 in_split: self.splits.group_of(id).is_some(),
             },
+            page: menu::Page::Main,
         });
     }
 
@@ -695,7 +706,11 @@ impl App {
             _ => Target::Tree,
         };
 
-        self.menu = Some(Menu { position, target });
+        self.menu = Some(Menu {
+            position,
+            target,
+            page: menu::Page::Main,
+        });
     }
 
     fn copy(&self) -> Task<Message> {

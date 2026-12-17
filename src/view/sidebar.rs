@@ -9,7 +9,6 @@ use iced::widget::{
 use iced::{Alignment, Background, Border, Color, Element, Length, mouse};
 
 use crate::app::{Message, settings};
-use crate::data::profile::Profile;
 use crate::data::tree::NodeId;
 use crate::theme::ui;
 use crate::widget::context_area::context_area;
@@ -22,9 +21,6 @@ pub const EDGE: f32 = 6.0;
 const INDENT: f32 = 14.0;
 /// Space between the side of the tree and the content of a line.
 const SIDE: f32 = 8.0;
-/// The shortcut Ctrl+Shift+<digit> exists for this number of profiles.
-pub const PROFILE_SHORTCUTS: usize = 9;
-
 /// One line of the tree.
 pub struct Entry {
     pub id: NodeId,
@@ -81,7 +77,6 @@ pub enum Marker {
 /// narrower than the space the terminal left for it.
 pub fn view<'a>(
     entries: Vec<Entry>,
-    profiles: &'a [Profile],
     width: f32,
     resizing: bool,
     settings_open: bool,
@@ -91,6 +86,15 @@ pub fn view<'a>(
     let header = row![
         label("abas"),
         space().width(Length::Fill),
+        action(
+            "+",
+            "Nova aba (Ctrl+Shift+T)".to_string(),
+            tooltip::Position::Bottom,
+            Message::New {
+                profile: None,
+                child: false
+            }
+        ),
         action(
             "×",
             "Fechar a aba e as filhas (Ctrl+Shift+W)".to_string(),
@@ -103,14 +107,6 @@ pub fn view<'a>(
 
     let tabs = column(entries.into_iter().map(|entry| item(entry, dragged))).spacing(1);
 
-    let launchers = profiles
-        .iter()
-        .enumerate()
-        .map(|(index, profile)| launcher(index, profile));
-    let new_tab = column![container(label("nova aba")).padding([6, 8])]
-        .extend(launchers)
-        .padding(iced::padding::bottom(6));
-
     // The part of the tree below the last line is a place too: a tab that
     // the user lets go there goes to the end of the top level.
     let mut tabs = drag_area(scrollable(tabs).height(Length::Fill));
@@ -120,8 +116,6 @@ pub fn view<'a>(
     let panel = column![header].push(moving.map(move_hint)).push(tabs);
     let panel = column![
         panel.height(Length::Fill),
-        line(ui::BORDER).width(Length::Fill).height(1),
-        new_tab,
         line(ui::BORDER).width(Length::Fill).height(1),
         settings_row(settings_open),
     ]
@@ -303,49 +297,6 @@ fn move_hint<'a>(tab: NodeId) -> Element<'a, Message> {
     .width(Length::Fill)
     .padding([7, 8])
     .style(|_| container::Style::default().background(ui::HOVER))
-    .into()
-}
-
-/// One profile: its name, a button for a new tab and one for a new child of
-/// the tab on screen.
-fn launcher<'a>(index: usize, profile: &'a Profile) -> Element<'a, Message> {
-    let name = &profile.name;
-    let (number, new_tab_hint) = if index < PROFILE_SHORTCUTS {
-        let number = (index + 1).to_string();
-        let hint = format!("Nova aba {name} (Ctrl+Shift+{number})");
-        (number, hint)
-    } else {
-        (String::new(), format!("Nova aba {name}"))
-    };
-
-    row![
-        text(number).size(12).color(ui::TEXT_DIM).width(10),
-        // The name gives way when the tree is narrow. The buttons stay.
-        container(text(name).size(13).wrapping(Wrapping::None))
-            .width(Length::Fill)
-            .clip(true),
-        action(
-            "+",
-            new_tab_hint,
-            tooltip::Position::Top,
-            Message::New {
-                profile: Some(index),
-                child: false
-            }
-        ),
-        action(
-            "↳",
-            format!("Nova filha {name} da aba atual"),
-            tooltip::Position::Top,
-            Message::New {
-                profile: Some(index),
-                child: true
-            }
-        ),
-    ]
-    .spacing(6)
-    .align_y(Alignment::Center)
-    .padding([2, 8])
     .into()
 }
 

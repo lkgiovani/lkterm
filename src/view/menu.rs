@@ -6,9 +6,8 @@ use iced::widget::{
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, Point, Shadow, Size, Vector};
 
-use super::sidebar::PROFILE_SHORTCUTS;
 use crate::app::Message;
-use crate::data::profile::Profile;
+use crate::data::profile::{Profile, SHORTCUTS as PROFILE_SHORTCUTS};
 use crate::data::split::Side;
 use crate::data::tree::NodeId;
 use crate::theme::ui;
@@ -26,6 +25,17 @@ pub struct Menu {
     /// Where the user pressed the button, in the window.
     pub position: Point,
     pub target: Target,
+    pub page: Page,
+}
+
+/// A menu has two pages of items. The user sees one of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    /// What the user can do with the target.
+    Main,
+    /// One item for each profile: a new tab with that one, in the place of
+    /// the default one.
+    Profiles,
 }
 
 /// What the user pressed the button on. It decides the items of the menu.
@@ -82,6 +92,10 @@ fn item(label: impl Into<String>, shortcut: &str, message: Option<Message>) -> L
 }
 
 fn lines(menu: &Menu, profiles: &[Profile]) -> Vec<Line> {
+    if menu.page == Page::Profiles {
+        return choose_profile(menu.target, profiles);
+    }
+
     match menu.target {
         Target::Terminal {
             can_copy,
@@ -123,23 +137,24 @@ fn lines(menu: &Menu, profiles: &[Profile]) -> Vec<Line> {
                 tab: Some(id),
                 step,
             };
-            let children = profiles.iter().enumerate().map(|(profile, each)| {
-                let message = Message::NewChild {
-                    parent: id,
-                    profile,
-                };
-                item(format!("Nova filha {}", each.name), "", Some(message))
-            });
             // A shortcut is for the tab on screen, and for no other.
             let shortcut = |keys: &'static str| if active { keys } else { "" };
+            // The child goes below the tab of the menu, with the profile of
+            // that tab.
+            let child = Message::NewChild {
+                parent: id,
+                profile: None,
+            };
             let to_top_level = Message::MoveTo {
                 tab: id,
                 parent: None,
             };
 
-            let mut lines = new_tabs(profiles);
-            lines.push(Line::Separator);
-            lines.extend(children);
+            let mut lines = vec![
+                new_tab(),
+                item("Nova filha", shortcut("Ctrl+Shift+N"), Some(child)),
+            ];
+            lines.extend(to_profiles(profiles));
             lines.push(Line::Separator);
             if active {
                 lines.extend(split_new(Some(id)));
@@ -187,8 +202,58 @@ fn lines(menu: &Menu, profiles: &[Profile]) -> Vec<Line> {
             ));
             lines
         }
-        Target::Tree => new_tabs(profiles),
+        Target::Tree => {
+            let mut lines = vec![new_tab()];
+            lines.extend(to_profiles(profiles));
+            lines
+        }
     }
+}
+
+/// A new tab at the top level, with the default profile.
+fn new_tab() -> Line {
+    let message = Message::New {
+        profile: None,
+        child: false,
+    };
+
+    item("Nova aba", "Ctrl+Shift+T", Some(message))
+}
+
+/// The item that shows the page with the profiles. With one profile there
+/// is nothing to choose, and no item.
+fn to_profiles(profiles: &[Profile]) -> Option<Line> {
+    (profiles.len() > 1).then(|| {
+        item(
+            "Escolher terminal…",
+            "",
+            Some(Message::MenuPage(Page::Profiles)),
+        )
+    })
+}
+
+/// The page with the profiles: a new tab with each one. The menu of a tab
+/// also has a new child of that tab with each one.
+fn choose_profile(target: Target, profiles: &[Profile]) -> Vec<Line> {
+    let mut lines = vec![
+        item("‹ Voltar", "", Some(Message::MenuPage(Page::Main))),
+        Line::Separator,
+    ];
+    lines.extend(new_tabs(profiles));
+
+    if let Target::Tab { id, .. } = target {
+        lines.push(Line::Separator);
+        lines.extend(profiles.iter().enumerate().map(|(profile, each)| {
+            let message = Message::NewChild {
+                parent: id,
+                profile: Some(profile),
+            };
+
+            item(format!("Nova filha {}", each.name), "", Some(message))
+        }));
+    }
+
+    lines
 }
 
 /// A new child of a tab, on screen together with it. `None`: the tab on
@@ -368,6 +433,15 @@ mod tests {
         Menu {
             position: Point::new(100.0, 100.0),
             target,
+            page: Page::Main,
+        }
+    }
+
+    /// The page of the same menu with one item for each profile.
+    fn profile_page(target: Target) -> Menu {
+        Menu {
+            page: Page::Profiles,
+            ..menu(target)
         }
     }
 
@@ -448,8 +522,8 @@ mod tests {
         assert_eq!(
             labels(&lines),
             [
-                "Nova aba sh",
-                "Nova filha sh",
+                "Nova aba",
+                "Nova filha",
                 "Mostrar à direita da aba atual",
                 "Mostrar abaixo da aba atual",
                 "Tirar da divisão",
@@ -506,8 +580,8 @@ mod tests {
         assert_eq!(
             labels(&lines),
             [
-                "Nova aba sh",
-                "Nova filha sh",
+                "Nova aba",
+                "Nova filha",
                 "Mostrar à direita da aba atual",
                 "Mostrar abaixo da aba atual",
                 "Renomear aba",
@@ -545,7 +619,8 @@ mod tests {
         assert_eq!(
             shortcuts,
             [
-                ("Nova aba sh", "Ctrl+Shift+1"),
+                ("Nova aba", "Ctrl+Shift+T"),
+                ("Nova filha", "Ctrl+Shift+N"),
                 ("Dividir à direita", "Ctrl+Shift+E"),
                 ("Dividir abaixo", "Ctrl+Shift+O"),
                 ("Renomear aba", "Ctrl+Shift+R"),
@@ -569,39 +644,42 @@ mod tests {
 
     #[test]
     fn the_menu_of_a_tab_opens_tabs_and_children_and_closes_that_tab() {
-        let lines = lines(
-            &menu(other_tab(false, false)),
-            &profiles(&["PowerShell", "Ubuntu"]),
-        );
+        let both = profiles(&["PowerShell", "Ubuntu"]);
+        let lines = lines(&menu(other_tab(false, false)), &both);
 
         assert_eq!(
-            labels(&lines)[..4],
-            [
-                "Nova aba PowerShell",
-                "Nova aba Ubuntu",
-                "Nova filha PowerShell",
-                "Nova filha Ubuntu",
-            ]
+            labels(&lines)[..3],
+            ["Nova aba", "Nova filha", "Escolher terminal…"]
         );
+        // The tab gets the default profile, which the menu does not know.
+        assert!(matches!(
+            &lines[0],
+            Line::Item {
+                message: Some(Message::New {
+                    profile: None,
+                    child: false
+                }),
+                ..
+            }
+        ));
+        // The child goes below the tab of the menu, not below the tab on
+        // screen. It gets the profile of its parent, and the shortcut is
+        // not for it.
         assert!(matches!(
             &lines[1],
             Line::Item {
                 shortcut,
-                message: Some(Message::New {
-                    profile: Some(1),
-                    child: false
-                }),
-                ..
-            } if shortcut == "Ctrl+Shift+2"
-        ));
-        // The child goes below the tab of the menu, not below the tab on screen.
-        assert!(matches!(
-            &lines[4],
-            Line::Item {
                 message: Some(Message::NewChild {
                     parent: 7,
-                    profile: 1
+                    profile: None
                 }),
+                ..
+            } if shortcut.is_empty()
+        ));
+        assert!(matches!(
+            &lines[2],
+            Line::Item {
+                message: Some(Message::MenuPage(Page::Profiles)),
                 ..
             }
         ));
@@ -612,6 +690,51 @@ mod tests {
                 message: Some(Message::Close(7)),
                 ..
             }) if shortcut.is_empty()
+        ));
+    }
+
+    #[test]
+    fn the_page_of_profiles_has_a_tab_and_a_child_for_each_one() {
+        let both = profiles(&["PowerShell", "Ubuntu"]);
+        let lines = lines(&profile_page(other_tab(false, false)), &both);
+
+        assert_eq!(
+            labels(&lines),
+            [
+                "‹ Voltar",
+                "Nova aba PowerShell",
+                "Nova aba Ubuntu",
+                "Nova filha PowerShell",
+                "Nova filha Ubuntu",
+            ]
+        );
+        assert!(matches!(
+            &lines[0],
+            Line::Item {
+                message: Some(Message::MenuPage(Page::Main)),
+                ..
+            }
+        ));
+        assert!(matches!(
+            &lines[3],
+            Line::Item {
+                shortcut,
+                message: Some(Message::New {
+                    profile: Some(1),
+                    child: false
+                }),
+                ..
+            } if shortcut == "Ctrl+Shift+2"
+        ));
+        assert!(matches!(
+            lines.last(),
+            Some(Line::Item {
+                message: Some(Message::NewChild {
+                    parent: 7,
+                    profile: Some(1)
+                }),
+                ..
+            })
         ));
     }
 
@@ -637,9 +760,21 @@ mod tests {
 
     #[test]
     fn the_menu_of_the_tree_only_opens_tabs() {
-        let lines = lines(&menu(Target::Tree), &profiles(&["PowerShell", "Ubuntu"]));
+        let both = profiles(&["PowerShell", "Ubuntu"]);
 
-        assert_eq!(labels(&lines), ["Nova aba PowerShell", "Nova aba Ubuntu"]);
+        assert_eq!(
+            labels(&lines(&menu(Target::Tree), &both)),
+            ["Nova aba", "Escolher terminal…"]
+        );
+        assert_eq!(
+            labels(&lines(&profile_page(Target::Tree), &both)),
+            ["‹ Voltar", "Nova aba PowerShell", "Nova aba Ubuntu"]
+        );
+        // With one profile there is nothing to choose.
+        assert_eq!(
+            labels(&lines(&menu(Target::Tree), &profiles(&["sh"]))),
+            ["Nova aba"]
+        );
     }
 
     #[test]

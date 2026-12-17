@@ -3,9 +3,8 @@
 use iced::widget::{button, column, container, row, space, text};
 use iced::{Alignment, Background, Border, Element, Length};
 
-use super::sidebar::PROFILE_SHORTCUTS;
 use crate::app::Message;
-use crate::data::profile::Profile;
+use crate::data::profile::{Profile, SHORTCUTS as PROFILE_SHORTCUTS};
 use crate::theme::ui;
 
 /// Width of the buttons, so that all of them have the same size.
