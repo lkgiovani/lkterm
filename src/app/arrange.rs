@@ -1,0 +1,176 @@
+//! Where a tab is: its place in the tree, its title, and the tabs that
+//! share the screen with it.
+
+use iced::Task;
+use iced::widget::{operation, pane_grid};
+use iced_term::TerminalView;
+
+use super::{App, Message, Rename};
+use crate::data::split::Side;
+use crate::data::tree::NodeId;
+use crate::view::sidebar;
+
+impl App {
+    /// True when the tab is on screen: it is the selected one, or it shares
+    /// the screen with the selected one.
+    pub(super) fn is_shown(&self, id: NodeId) -> bool {
+        self.active
+            .is_some_and(|active| active == id || self.splits.shown_with(active).contains(&id))
+    }
+
+    /// Gives the keys to the terminal of the selected tab.
+    ///
+    /// A terminal that comes on screen, or that changes between a pane and
+    /// the full area, is a new widget: it does not have the keys.
+    pub(super) fn focus_active(&self) -> Task<Message> {
+        // The field for a title has the keys while it is open.
+        if self.rename.is_some() {
+            return Task::none();
+        }
+
+        match self.active.and_then(|id| self.tabs.get(&id)) {
+            Some(tab) => TerminalView::focus(tab.term.widget_id().clone()),
+            None => Task::none(),
+        }
+    }
+
+    /// Gives the size of the full area to the tabs that are not in a split.
+    /// A tab that left a split has the size of its pane until then.
+    pub(super) fn fit_alone(&mut self) {
+        let Some(layout) = self.layout else {
+            return;
+        };
+        for (&id, tab) in &mut self.tabs {
+            if self.splits.group_of(id).is_none() {
+                tab.term.resize(layout);
+            }
+        }
+    }
+
+    /// Opens the shell of a new child of `parent`, and puts the two on
+    /// screen together.
+    pub(super) fn split(&mut self, parent: Option<NodeId>, side: Side) -> Task<Message> {
+        let Some(parent) = parent else {
+            return Task::none();
+        };
+        let Some(profile) = self.tabs.get(&parent).map(|tab| tab.profile) else {
+            return Task::none();
+        };
+
+        let launch = self.profiles[profile].launch(&[], None);
+        match self.open(Some(parent), profile, launch, None, false) {
+            Ok(child) => {
+                self.splits.dock(child, parent, side);
+                self.select(child)
+            }
+            Err(_) => Task::none(),
+        }
+    }
+
+    /// Puts `tab` on screen together with the selected tab.
+    pub(super) fn show_with(&mut self, tab: NodeId, side: Side) -> Task<Message> {
+        let Some(active) = self.active else {
+            return Task::none();
+        };
+        if !self.tabs.contains_key(&tab) || !self.splits.dock(tab, active, side) {
+            return Task::none();
+        }
+        // The split that the tab left can be at its end.
+        self.fit_alone();
+
+        self.select(tab)
+    }
+
+    /// Shows `tab` alone again. The other tabs of its split stay together.
+    pub(super) fn unsplit(&mut self, tab: Option<NodeId>) -> Task<Message> {
+        if let Some(tab) = tab
+            && self.splits.undock(tab)
+        {
+            self.fit_alone();
+        }
+
+        self.focus_active()
+    }
+
+    pub(super) fn on_pane_click(&mut self, pane: pane_grid::Pane) -> Task<Message> {
+        let group = self.active.and_then(|id| self.splits.group_of(id));
+        let tab = group.and_then(|group| group.panes.get(pane)).copied();
+
+        match tab {
+            Some(tab) if self.active != Some(tab) => self.select(tab),
+            // The press ended a rename or a move. The keys go back.
+            _ => self.focus_active(),
+        }
+    }
+
+    pub(super) fn on_pane_resize(&mut self, resize: pane_grid::ResizeEvent) {
+        if let Some(key) = self
+            .active
+            .and_then(|id| self.splits.group_of(id))
+            .map(|group| group.key)
+        {
+            self.splits.resize(key, resize.split, resize.ratio);
+        }
+    }
+
+    /// Opens the field for the title of `tab`, with the title it has now.
+    pub(super) fn rename_start(&mut self, tab: Option<NodeId>) -> Task<Message> {
+        let Some((id, tab)) = tab.and_then(|id| Some((id, self.tabs.get(&id)?))) else {
+            return Task::none();
+        };
+        self.rename = Some(Rename {
+            id,
+            title: tab.title().to_string(),
+        });
+
+        // All of the title is selected: the first key replaces it.
+        Task::batch([
+            operation::focus(sidebar::rename_field()),
+            operation::select_all(sidebar::rename_field()),
+        ])
+    }
+
+    /// The user accepted the title. An empty title gives the tab the title
+    /// of its program again.
+    pub(super) fn rename_submit(&mut self) -> Task<Message> {
+        if let Some(Rename { id, title }) = self.rename.take()
+            && let Some(tab) = self.tabs.get_mut(&id)
+        {
+            tab.fixed_title = fixed_title(&title);
+        }
+
+        self.focus_active()
+    }
+
+    /// Puts `tab`, with the tabs below it, below `parent`. `None`: at the
+    /// top level.
+    pub(super) fn move_to(&mut self, tab: NodeId, parent: Option<NodeId>) -> Task<Message> {
+        self.tree.move_to(tab, parent);
+
+        self.focus_active()
+    }
+}
+
+/// The title that the user typed. `None`: the user typed no title.
+fn fixed_title(typed: &str) -> Option<String> {
+    let title = typed.trim();
+
+    (!title.is_empty()).then(|| title.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_typed_title_loses_the_spaces_around_it() {
+        assert_eq!(fixed_title("  api  ").as_deref(), Some("api"));
+        assert_eq!(fixed_title("dois nomes").as_deref(), Some("dois nomes"));
+    }
+
+    #[test]
+    fn an_empty_title_gives_the_title_of_the_program_back() {
+        assert_eq!(fixed_title(""), None);
+        assert_eq!(fixed_title("   "), None);
+    }
+}

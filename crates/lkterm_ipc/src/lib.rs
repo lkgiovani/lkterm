@@ -49,6 +49,9 @@ pub enum Request {
     Focus { id: NodeId },
     /// Set the title of a tab.
     Title { id: NodeId, title: String },
+    /// Put a tab, with the tabs below it, below another tab. `parent` is
+    /// `None` for the top level.
+    Move { id: NodeId, parent: Option<NodeId> },
     /// The names of the profiles a tab can start with.
     Profiles,
 }
@@ -71,6 +74,18 @@ pub struct Spawn {
     /// More environment variables for the program of the new tab.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    /// Show the new tab on screen together with its parent, on this side
+    /// of it.
+    #[serde(default)]
+    pub split: Option<Side>,
+}
+
+/// Where a tab goes when it shares the screen with another tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    Right,
+    Below,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -206,6 +221,7 @@ mod tests {
             command: vec!["cargo".to_string(), "test".to_string()],
             focus: false,
             env: BTreeMap::from([("EDITOR".to_string(), "vi".to_string())]),
+            split: Some(Side::Below),
         });
         let json = serde_json::to_string(&request).unwrap();
 
@@ -222,6 +238,27 @@ mod tests {
         };
 
         assert!(spawn.env.is_empty());
+        assert_eq!(spawn.split, None);
+    }
+
+    #[test]
+    fn move_names_the_new_parent_or_the_top_level() {
+        let below = Request::Move {
+            id: 4,
+            parent: Some(2),
+        };
+        let json = serde_json::to_string(&below).unwrap();
+        assert_eq!(json, r#"{"cmd":"move","id":4,"parent":2}"#);
+        assert_eq!(serde_json::from_str::<Request>(&json).unwrap(), below);
+
+        let top = r#"{"cmd":"move","id":4,"parent":null}"#;
+        assert_eq!(
+            serde_json::from_str::<Request>(top).unwrap(),
+            Request::Move {
+                id: 4,
+                parent: None
+            }
+        );
     }
 
     #[test]

@@ -9,6 +9,7 @@ use iced::{Alignment, Background, Border, Color, Element, Length, Point, Shadow,
 use super::sidebar::PROFILE_SHORTCUTS;
 use crate::app::Message;
 use crate::data::profile::Profile;
+use crate::data::split::Side;
 use crate::data::tree::NodeId;
 use crate::theme::ui;
 
@@ -30,19 +31,27 @@ pub struct Menu {
 /// What the user pressed the button on. It decides the items of the menu.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Target {
-    /// The terminal of the tab on screen: copy, paste, close.
+    /// The terminal of the tab on screen: copy, paste, split, rename,
+    /// close.
     Terminal {
         /// The tab has selected text.
         can_copy: bool,
         /// The tab has tabs below it. They close together with it.
         has_children: bool,
+        /// The tab shares the screen with other tabs.
+        in_split: bool,
     },
-    /// A tab of the tree: new tabs, new children of this tab, close it.
+    /// A tab of the tree: new tabs, new children of this tab, its place on
+    /// screen and in the tree, its title, close it.
     Tab {
         id: NodeId,
         /// The tab is the one on screen.
         active: bool,
         has_children: bool,
+        /// The tab is below another tab.
+        has_parent: bool,
+        /// The tab shares the screen with other tabs.
+        in_split: bool,
     },
     /// The tree, beside the tabs: new tabs.
     Tree,
@@ -73,20 +82,36 @@ fn lines(menu: &Menu, profiles: &[Profile]) -> Vec<Line> {
         Target::Terminal {
             can_copy,
             has_children,
-        } => vec![
-            item("Copiar", "Ctrl+Shift+C", can_copy.then_some(Message::Copy)),
-            item("Colar", "Ctrl+Shift+V", Some(Message::Paste)),
-            Line::Separator,
-            item(
+            in_split,
+        } => {
+            let mut lines = vec![
+                item("Copiar", "Ctrl+Shift+C", can_copy.then_some(Message::Copy)),
+                item("Colar", "Ctrl+Shift+V", Some(Message::Paste)),
+                Line::Separator,
+            ];
+            lines.extend(split_new(None));
+            if in_split {
+                lines.push(item("Tirar da divisão", "", Some(Message::Unsplit(None))));
+            }
+            lines.push(Line::Separator);
+            lines.push(item(
+                "Renomear aba",
+                "Ctrl+Shift+R",
+                Some(Message::Rename(None)),
+            ));
+            lines.push(item(
                 close_label(has_children),
                 "Ctrl+Shift+W",
                 Some(Message::CloseActive),
-            ),
-        ],
+            ));
+            lines
+        }
         Target::Tab {
             id,
             active,
             has_children,
+            has_parent,
+            in_split,
         } => {
             let children = profiles.iter().enumerate().map(|(profile, each)| {
                 let message = Message::NewChild {
@@ -95,22 +120,76 @@ fn lines(menu: &Menu, profiles: &[Profile]) -> Vec<Line> {
                 };
                 item(format!("Nova filha {}", each.name), "", Some(message))
             });
-            // The shortcut closes the tab on screen, and no other.
-            let shortcut = if active { "Ctrl+Shift+W" } else { "" };
+            // A shortcut is for the tab on screen, and for no other.
+            let shortcut = |keys: &'static str| if active { keys } else { "" };
+            let to_top_level = Message::MoveTo {
+                tab: id,
+                parent: None,
+            };
 
             let mut lines = new_tabs(profiles);
             lines.push(Line::Separator);
             lines.extend(children);
             lines.push(Line::Separator);
+            if active {
+                lines.extend(split_new(Some(id)));
+            } else {
+                lines.extend(show_with(id));
+            }
+            if in_split {
+                lines.push(item(
+                    "Tirar da divisão",
+                    "",
+                    Some(Message::Unsplit(Some(id))),
+                ));
+            }
+            lines.push(Line::Separator);
+            lines.push(item(
+                "Renomear aba",
+                shortcut("Ctrl+Shift+R"),
+                Some(Message::Rename(Some(id))),
+            ));
+            lines.push(item(
+                "Mover para outra aba…",
+                shortcut("Ctrl+Shift+M"),
+                Some(Message::Move(Some(id))),
+            ));
+            lines.push(item(
+                "Tornar aba principal",
+                "",
+                has_parent.then_some(to_top_level),
+            ));
+            lines.push(Line::Separator);
             lines.push(item(
                 close_label(has_children),
-                shortcut,
+                shortcut("Ctrl+Shift+W"),
                 Some(Message::Close(id)),
             ));
             lines
         }
         Target::Tree => new_tabs(profiles),
     }
+}
+
+/// A new child of a tab, on screen together with it. `None`: the tab on
+/// screen, which has the shortcuts.
+fn split_new(tab: Option<NodeId>) -> [Line; 2] {
+    let split = |side| Some(Message::Split { tab, side });
+
+    [
+        item("Dividir à direita", "Ctrl+Shift+E", split(Side::Right)),
+        item("Dividir abaixo", "Ctrl+Shift+O", split(Side::Below)),
+    ]
+}
+
+/// A tab that exists, on screen together with the tab on screen.
+fn show_with(tab: NodeId) -> [Line; 2] {
+    let show = |side| Some(Message::ShowWith { tab, side });
+
+    [
+        item("Mostrar à direita da aba atual", "", show(Side::Right)),
+        item("Mostrar abaixo da aba atual", "", show(Side::Below)),
+    ]
 }
 
 /// One item for each profile: a new tab at the top level.
@@ -292,40 +371,185 @@ mod tests {
         let with_selection = Target::Terminal {
             can_copy: true,
             has_children: false,
+            in_split: false,
         };
         let without = Target::Terminal {
             can_copy: false,
             has_children: true,
+            in_split: true,
         };
 
         assert_eq!(
             labels(&lines(&menu(with_selection), &both)),
-            ["Copiar", "Colar", "Fechar aba"]
+            [
+                "Copiar",
+                "Colar",
+                "Dividir à direita",
+                "Dividir abaixo",
+                "Renomear aba",
+                "Fechar aba"
+            ]
         );
         // Copy needs a selection. Close names the children it takes along.
+        // A tab in a split can leave it.
         assert_eq!(
             labels(&lines(&menu(without), &both)),
-            ["Copiar -", "Colar", "Fechar aba e filhas"]
+            [
+                "Copiar -",
+                "Colar",
+                "Dividir à direita",
+                "Dividir abaixo",
+                "Tirar da divisão",
+                "Renomear aba",
+                "Fechar aba e filhas"
+            ]
+        );
+    }
+
+    /// The menu of tab 7, which is not on screen.
+    fn other_tab(has_parent: bool, in_split: bool) -> Target {
+        Target::Tab {
+            id: 7,
+            active: false,
+            has_children: false,
+            has_parent,
+            in_split,
+        }
+    }
+
+    #[test]
+    fn the_menu_of_a_tab_sets_its_place_and_its_title() {
+        let one = profiles(&["sh"]);
+        let lines = lines(&menu(other_tab(true, true)), &one);
+
+        assert_eq!(
+            labels(&lines),
+            [
+                "Nova aba sh",
+                "Nova filha sh",
+                "Mostrar à direita da aba atual",
+                "Mostrar abaixo da aba atual",
+                "Tirar da divisão",
+                "Renomear aba",
+                "Mover para outra aba…",
+                "Tornar aba principal",
+                "Fechar aba",
+            ]
+        );
+        let message = |label: &str| {
+            lines.iter().find_map(|line| match line {
+                Line::Item {
+                    label: found,
+                    message,
+                    ..
+                } if found == label => message.clone(),
+                _ => None,
+            })
+        };
+        assert!(matches!(
+            message("Mostrar abaixo da aba atual"),
+            Some(Message::ShowWith {
+                tab: 7,
+                side: Side::Below
+            })
+        ));
+        assert!(matches!(
+            message("Tirar da divisão"),
+            Some(Message::Unsplit(Some(7)))
+        ));
+        assert!(matches!(
+            message("Renomear aba"),
+            Some(Message::Rename(Some(7)))
+        ));
+        assert!(matches!(
+            message("Mover para outra aba…"),
+            Some(Message::Move(Some(7)))
+        ));
+        assert!(matches!(
+            message("Tornar aba principal"),
+            Some(Message::MoveTo {
+                tab: 7,
+                parent: None
+            })
+        ));
+    }
+
+    #[test]
+    fn a_tab_at_the_top_level_cannot_go_there_again() {
+        let lines = lines(&menu(other_tab(false, false)), &profiles(&["sh"]));
+
+        assert_eq!(
+            labels(&lines),
+            [
+                "Nova aba sh",
+                "Nova filha sh",
+                "Mostrar à direita da aba atual",
+                "Mostrar abaixo da aba atual",
+                "Renomear aba",
+                "Mover para outra aba…",
+                "Tornar aba principal -",
+                "Fechar aba",
+            ]
         );
     }
 
     #[test]
-    fn the_menu_of_a_tab_opens_tabs_and_children_and_closes_that_tab() {
+    fn the_tab_on_screen_splits_with_a_new_child_and_shows_its_shortcuts() {
         let target = Target::Tab {
-            id: 7,
-            active: false,
+            id: 3,
+            active: true,
             has_children: false,
+            has_parent: false,
+            in_split: false,
         };
-        let lines = lines(&menu(target), &profiles(&["PowerShell", "Ubuntu"]));
+        let lines = lines(&menu(target), &profiles(&["sh"]));
+        let shortcuts: Vec<(&str, &str)> = lines
+            .iter()
+            .filter_map(|line| match line {
+                Line::Item {
+                    label, shortcut, ..
+                } if !shortcut.is_empty() => Some((label.as_str(), shortcut.as_str())),
+                _ => None,
+            })
+            .collect();
 
         assert_eq!(
-            labels(&lines),
+            shortcuts,
+            [
+                ("Nova aba sh", "Ctrl+Shift+1"),
+                ("Dividir à direita", "Ctrl+Shift+E"),
+                ("Dividir abaixo", "Ctrl+Shift+O"),
+                ("Renomear aba", "Ctrl+Shift+R"),
+                ("Mover para outra aba…", "Ctrl+Shift+M"),
+                ("Fechar aba", "Ctrl+Shift+W"),
+            ]
+        );
+        assert!(lines.iter().any(|line| matches!(
+            line,
+            Line::Item {
+                message: Some(Message::Split {
+                    tab: Some(3),
+                    side: Side::Right
+                }),
+                ..
+            }
+        )));
+    }
+
+    #[test]
+    fn the_menu_of_a_tab_opens_tabs_and_children_and_closes_that_tab() {
+        let lines = lines(
+            &menu(other_tab(false, false)),
+            &profiles(&["PowerShell", "Ubuntu"]),
+        );
+
+        assert_eq!(
+            labels(&lines)[..4],
             [
                 "Nova aba PowerShell",
                 "Nova aba Ubuntu",
                 "Nova filha PowerShell",
                 "Nova filha Ubuntu",
-                "Fechar aba",
             ]
         );
         assert!(matches!(
@@ -351,12 +575,12 @@ mod tests {
             }
         ));
         assert!(matches!(
-            &lines[6],
-            Line::Item {
+            lines.last(),
+            Some(Line::Item {
                 shortcut,
                 message: Some(Message::Close(7)),
                 ..
-            } if shortcut.is_empty()
+            }) if shortcut.is_empty()
         ));
     }
 
@@ -366,6 +590,8 @@ mod tests {
             id: 3,
             active: true,
             has_children: true,
+            has_parent: false,
+            in_split: false,
         };
         let lines = lines(&menu(target), &profiles(&["sh"]));
 

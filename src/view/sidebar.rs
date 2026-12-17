@@ -3,7 +3,8 @@
 
 use iced::widget::text::Wrapping;
 use iced::widget::{
-    button, column, container, mouse_area, opaque, row, scrollable, space, text, tooltip,
+    button, column, container, mouse_area, opaque, row, scrollable, space, text, text_input,
+    tooltip,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, mouse};
 
@@ -28,8 +29,19 @@ pub struct Entry {
     pub title: String,
     pub marker: Marker,
     pub active: bool,
+    /// The tab is on screen together with the active tab.
+    pub shown: bool,
     /// The menu of the right mouse button is open for this tab.
     pub targeted: bool,
+    /// The user types a new title for this tab: the text so far.
+    pub rename: Option<String>,
+    /// The user moves this tab to another place of the tree.
+    pub moving: bool,
+}
+
+/// The field where the user types the title of a tab.
+pub fn rename_field() -> iced::widget::Id {
+    "rename-tab".into()
 }
 
 /// What the program of a tab is doing.
@@ -46,7 +58,7 @@ pub enum Marker {
 }
 
 /// `width` is the width of the tree. `resizing` is true while the user drags
-/// its edge.
+/// its edge. `moving` is the tab that the user moves to another place.
 ///
 /// The tree is a layer over the terminal. During a drag it is wider or
 /// narrower than the space the terminal left for it.
@@ -56,6 +68,7 @@ pub fn view<'a>(
     width: f32,
     resizing: bool,
     settings_open: bool,
+    moving: Option<NodeId>,
 ) -> Element<'a, Message> {
     let header = row![
         label("abas"),
@@ -80,9 +93,11 @@ pub fn view<'a>(
         .extend(launchers)
         .padding(iced::padding::bottom(6));
 
+    let panel = column![header]
+        .push(moving.map(move_hint))
+        .push(scrollable(tabs).height(Length::Fill));
     let panel = column![
-        header,
-        scrollable(tabs).height(Length::Fill),
+        panel.height(Length::Fill),
         line(ui::BORDER).width(Length::Fill).height(1),
         new_tab,
         line(ui::BORDER).width(Length::Fill).height(1),
@@ -120,37 +135,69 @@ fn item<'a>(entry: Entry) -> Element<'a, Message> {
         Marker::Done => ("✓", ui::GRAY),
         Marker::Failed => ("✗", ui::RED),
     };
-    let (id, active, targeted) = (entry.id, entry.active, entry.targeted);
+    let id = entry.id;
+    let look = Look {
+        active: entry.active,
+        // A tab that is on screen, or that has the menu, looks like a tab
+        // under the mouse.
+        lit: entry.shown || entry.targeted,
+        moving: entry.moving,
+    };
 
-    let content = row![
+    let start = row![
         space().width(entry.depth as f32 * INDENT),
         text(symbol).size(11).color(color),
         text(entry.id.to_string()).size(12).color(ui::TEXT_DIM),
-        text(entry.title).size(13).wrapping(Wrapping::None),
     ]
     .spacing(6)
     .align_y(Alignment::Center);
 
-    let button = button(content)
-        .width(Length::Fill)
-        .padding([5, 8])
-        .clip(true)
-        .style(move |_, status| item_style(active, targeted, status));
+    let line: Element<'a, Message> = match entry.rename {
+        Some(title) => {
+            let field = text_input("título da aba", &title)
+                .id(rename_field())
+                .on_input(Message::RenameInput)
+                .on_submit(Message::RenameSubmit)
+                .size(13)
+                .padding([1, 4])
+                .style(|_, _| rename_style());
 
-    context_area(button.on_press(Message::Select(id)), move |position| {
-        Message::TreeMenu {
-            tab: Some(id),
-            position,
+            container(start.push(field))
+                .width(Length::Fill)
+                .padding([3, 8])
+                .style(|_| container::Style::default().background(ui::HOVER))
+                .into()
         }
+        None => {
+            let content = start.push(text(entry.title).size(13).wrapping(Wrapping::None));
+
+            button(content)
+                .width(Length::Fill)
+                .padding([5, 8])
+                .clip(true)
+                .style(move |_, status| item_style(look, status))
+                .on_press(Message::Select(id))
+                .into()
+        }
+    };
+
+    context_area(line, move |position| Message::TreeMenu {
+        tab: Some(id),
+        position,
     })
 }
 
-/// `targeted`: the menu of the right mouse button is open for the tab. The
-/// tab then looks like a tab under the mouse, so the user sees which tab
-/// the menu is for.
-fn item_style(active: bool, targeted: bool, status: button::Status) -> button::Style {
+/// How one line of the tree looks.
+#[derive(Clone, Copy)]
+struct Look {
+    active: bool,
+    lit: bool,
+    moving: bool,
+}
+
+fn item_style(look: Look, status: button::Status) -> button::Style {
     let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-    let background = match (active, targeted || hovered) {
+    let background = match (look.active, look.lit || hovered) {
         (true, _) => Some(ui::ACTIVE),
         (false, true) => Some(ui::HOVER),
         (false, false) => None,
@@ -158,9 +205,64 @@ fn item_style(active: bool, targeted: bool, status: button::Status) -> button::S
 
     button::Style {
         background: background.map(Background::Color),
-        text_color: ui::TEXT,
+        // The tab that moves is gray: it is not a place to move it to.
+        text_color: if look.moving { ui::GRAY } else { ui::TEXT },
         ..button::Style::default()
     }
+}
+
+fn rename_style() -> text_input::Style {
+    text_input::Style {
+        background: Background::Color(ui::BACKGROUND),
+        border: Border::default().rounded(3).color(ui::ACCENT).width(1),
+        icon: ui::TEXT_DIM,
+        placeholder: ui::GRAY,
+        value: ui::TEXT,
+        selection: ui::PURPLE,
+    }
+}
+
+/// What the user does next while a tab moves, and the two ways out.
+fn move_hint<'a>(tab: NodeId) -> Element<'a, Message> {
+    let choice = |label: &'a str, message: Message| {
+        button(text(label).size(12))
+            .padding([2, 7])
+            .style(|_, status| {
+                let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+
+                button::Style {
+                    background: Some(Background::Color(if hovered {
+                        ui::ACTIVE
+                    } else {
+                        ui::BACKGROUND
+                    })),
+                    text_color: ui::TEXT,
+                    border: Border::default().rounded(3).color(ui::BORDER).width(1),
+                    ..button::Style::default()
+                }
+            })
+            .on_press(message)
+    };
+    let to_top_level = Message::MoveTo { tab, parent: None };
+
+    container(
+        column![
+            text(format!("Mover a aba {tab}")).size(13),
+            text("Clique na aba que vai ser a mãe.")
+                .size(12)
+                .color(ui::TEXT_DIM),
+            row![
+                choice("aba principal", to_top_level),
+                choice("cancelar", Message::Cancel),
+            ]
+            .spacing(6),
+        ]
+        .spacing(5),
+    )
+    .width(Length::Fill)
+    .padding([7, 8])
+    .style(|_| container::Style::default().background(ui::HOVER))
+    .into()
 }
 
 /// One profile: its name, a button for a new tab and one for a new child of

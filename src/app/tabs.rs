@@ -6,7 +6,7 @@ use std::time::Instant;
 use iced::Task;
 use iced_term::actions::Action;
 use iced_term::settings::{FontSettings, Settings, ThemeSettings};
-use iced_term::{AlacrittyEvent, BackendCommand, Terminal, TerminalView};
+use iced_term::{AlacrittyEvent, BackendCommand, Terminal};
 use lkterm_ipc::NodeState;
 
 use super::tab::Tab;
@@ -87,10 +87,15 @@ impl App {
     }
 
     pub(super) fn select(&mut self, id: NodeId) -> Task<Message> {
-        let Some(tab) = self.tabs.get_mut(&id) else {
+        if !self.tabs.contains_key(&id) {
             return Task::none();
-        };
-        tab.unread = false;
+        }
+        // The tabs that share the screen with it are seen too.
+        for shown in self.splits.shown_with(id) {
+            if let Some(tab) = self.tabs.get_mut(&shown) {
+                tab.unread = false;
+            }
+        }
         self.active = Some(id);
         // The menu was for the tab that was on screen.
         self.menu = None;
@@ -98,7 +103,7 @@ impl App {
         // settings page.
         self.settings.close();
 
-        TerminalView::focus(tab.term.widget_id().clone())
+        self.focus_active()
     }
 
     pub(super) fn step(&mut self, step: isize) -> Task<Message> {
@@ -115,27 +120,45 @@ impl App {
             return Task::none();
         }
 
-        let next = match self.active {
+        let before = self.active;
+        let next = match before {
             Some(active) if self.tree.is_inside(active, id) => self.tree.successor(id),
             other => other,
         };
         for removed in self.tree.remove(id) {
             // Dropping the terminal ends its program.
             self.tabs.remove(&removed);
+            self.splits.undock(removed);
+            if self
+                .rename
+                .as_ref()
+                .is_some_and(|rename| rename.id == removed)
+            {
+                self.rename = None;
+            }
+            if self.moving == Some(removed) {
+                self.moving = None;
+            }
         }
+        // The menu can be for a tab that is gone.
+        self.menu = None;
+        // A tab that was in a split with a closed tab can be alone now.
+        self.fit_alone();
 
         match next.or_else(|| self.tree.flatten().first().map(|&(id, _)| id)) {
+            // The same tab stays on screen. Its terminal is a new widget
+            // when a split ended, so give it the keys again.
+            Some(next) if before == Some(next) => self.focus_active(),
             Some(next) => self.select(next),
             None => {
                 self.active = None;
-                self.menu = None;
                 Task::none()
             }
         }
     }
 
     pub(super) fn on_terminal(&mut self, id: NodeId, command: BackendCommand) -> Task<Message> {
-        let is_active = self.active == Some(id);
+        let is_shown = self.is_shown(id);
         let Some(tab) = self.tabs.get_mut(&id) else {
             // An event of a tab that was closed.
             return Task::none();
@@ -145,7 +168,7 @@ impl App {
         match &command {
             BackendCommand::ProcessAlacrittyEvent(AlacrittyEvent::Wakeup) => {
                 tab.last_output = Instant::now();
-                tab.unread = !is_active;
+                tab.unread = !is_shown;
             }
             BackendCommand::ProcessAlacrittyEvent(AlacrittyEvent::ChildExit(code)) => {
                 tab.exit_code = Some(*code);
@@ -161,20 +184,27 @@ impl App {
             Action::Ignore => {}
         }
 
+        let Some(layout) = new_layout else {
+            return Task::none();
+        };
         // Only the tab on screen learns its size from the window. Give the
         // same size to the others, or their programs draw for a wrong size.
-        if let Some(layout) = new_layout
-            && self.layout != Some(layout)
-        {
+        // A tab in a split has the size of its pane: that size is for no
+        // other tab, and the size of the full area is not for that tab.
+        if self.splits.group_of(id).is_none() && self.layout != Some(layout) {
             self.layout = Some(layout);
-            for (&other, tab) in &mut self.tabs {
-                if other != id {
-                    tab.term.resize(layout);
-                }
-            }
+            self.fit_alone();
         }
 
-        Task::none()
+        // A view tells its size when it is new, and a new view does not
+        // have the keys. A request for the keys at the time of the change
+        // is not enough: a split throws away what its new panes keep, once,
+        // after it comes on screen.
+        if self.active == Some(id) {
+            self.focus_active()
+        } else {
+            Task::none()
+        }
     }
 
     /// The program of a tab ended.

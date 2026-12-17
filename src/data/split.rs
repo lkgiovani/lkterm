@@ -1,0 +1,214 @@
+//! Tabs that are on screen together.
+//!
+//! A split is a group of tabs, each one in a pane. When the user selects a
+//! tab of a group, the whole group is on screen. A tab without a group is
+//! on screen alone. A group has two tabs or more.
+//!
+//! The groups do not follow the tab tree: a tab can share the screen with
+//! any other tab.
+
+use iced::widget::pane_grid::{self, Axis, Pane, Split};
+
+pub use lkterm_ipc::Side;
+
+use super::tree::NodeId;
+
+pub struct Group {
+    /// A number that no other group has, also not a group that is gone.
+    pub key: u64,
+    /// The layout, and the tab of each pane.
+    pub panes: pane_grid::State<NodeId>,
+}
+
+#[derive(Default)]
+pub struct Splits {
+    groups: Vec<Group>,
+    last_key: u64,
+}
+
+impl Splits {
+    /// The group of `tab`. `None`: the tab is on screen alone.
+    pub fn group_of(&self, tab: NodeId) -> Option<&Group> {
+        let (index, _) = self.find(tab)?;
+
+        Some(&self.groups[index])
+    }
+
+    /// The tabs that are on screen when `tab` is selected, `tab` included.
+    pub fn shown_with(&self, tab: NodeId) -> Vec<NodeId> {
+        match self.group_of(tab) {
+            Some(group) => group.panes.iter().map(|(_, &tab)| tab).collect(),
+            None => vec![tab],
+        }
+    }
+
+    /// Puts `tab` on screen together with `beside`, in a new pane on that
+    /// side of it. The tab leaves the group it was in. Returns false when
+    /// nothing changed.
+    pub fn dock(&mut self, tab: NodeId, beside: NodeId, side: Side) -> bool {
+        if tab == beside {
+            return false;
+        }
+        self.undock(tab);
+
+        let (index, pane) = match self.find(beside) {
+            Some(found) => found,
+            None => {
+                let (panes, pane) = pane_grid::State::new(beside);
+                self.last_key += 1;
+                self.groups.push(Group {
+                    key: self.last_key,
+                    panes,
+                });
+                (self.groups.len() - 1, pane)
+            }
+        };
+        let axis = match side {
+            // The axis is the one of the line between the two panes.
+            Side::Right => Axis::Vertical,
+            Side::Below => Axis::Horizontal,
+        };
+
+        self.groups[index].panes.split(axis, pane, tab).is_some()
+    }
+
+    /// Takes `tab` out of its group. A group with one tab left is no group
+    /// any more. Returns false when the tab had no group.
+    pub fn undock(&mut self, tab: NodeId) -> bool {
+        let Some((index, pane)) = self.find(tab) else {
+            return false;
+        };
+
+        let group = &mut self.groups[index];
+        group.panes.close(pane);
+        if group.panes.len() < 2 {
+            self.groups.remove(index);
+        }
+
+        true
+    }
+
+    /// The user moved the line between two panes of the group with `key`.
+    pub fn resize(&mut self, key: u64, split: Split, ratio: f32) {
+        if let Some(group) = self.groups.iter_mut().find(|group| group.key == key) {
+            group.panes.resize(split, ratio);
+        }
+    }
+
+    /// The group of `tab` and the pane of the tab in it.
+    fn find(&self, tab: NodeId) -> Option<(usize, Pane)> {
+        self.groups.iter().enumerate().find_map(|(index, group)| {
+            let (pane, _) = group.panes.iter().find(|&(_, &shown)| shown == tab)?;
+
+            Some((index, *pane))
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tab_without_a_group_is_alone() {
+        let splits = Splits::default();
+
+        assert!(splits.group_of(1).is_none());
+        assert_eq!(splits.shown_with(1), [1]);
+    }
+
+    #[test]
+    fn a_docked_tab_shares_the_screen() {
+        let mut splits = Splits::default();
+
+        assert!(splits.dock(2, 1, Side::Right));
+        assert_eq!(splits.shown_with(1), [1, 2]);
+        assert_eq!(splits.shown_with(2), [1, 2]);
+        assert!(splits.dock(3, 2, Side::Below));
+        assert_eq!(splits.shown_with(1), [1, 2, 3]);
+        assert_eq!(splits.shown_with(4), [4]);
+    }
+
+    #[test]
+    fn the_side_sets_the_axis_of_the_line() {
+        let mut splits = Splits::default();
+        splits.dock(2, 1, Side::Right);
+        splits.dock(4, 3, Side::Below);
+
+        let axis = |tab| match splits.group_of(tab).unwrap().panes.layout() {
+            pane_grid::Node::Split { axis, .. } => *axis,
+            pane_grid::Node::Pane(_) => panic!("a group has a split"),
+        };
+        assert_eq!(axis(1), Axis::Vertical);
+        assert_eq!(axis(3), Axis::Horizontal);
+    }
+
+    #[test]
+    fn a_tab_cannot_share_the_screen_with_itself() {
+        let mut splits = Splits::default();
+
+        assert!(!splits.dock(1, 1, Side::Right));
+        assert!(splits.group_of(1).is_none());
+    }
+
+    #[test]
+    fn a_group_with_one_tab_left_is_gone() {
+        let mut splits = Splits::default();
+        splits.dock(2, 1, Side::Right);
+        splits.dock(3, 1, Side::Below);
+
+        assert!(splits.undock(2));
+        assert_eq!(splits.shown_with(1), [1, 3]);
+        assert!(splits.undock(1));
+        assert!(splits.group_of(3).is_none());
+        assert!(!splits.undock(3));
+    }
+
+    #[test]
+    fn a_tab_moves_from_one_group_to_another() {
+        let mut splits = Splits::default();
+        splits.dock(2, 1, Side::Right);
+        splits.dock(4, 3, Side::Right);
+        splits.dock(5, 3, Side::Right);
+
+        assert!(splits.dock(4, 1, Side::Below));
+        assert_eq!(splits.shown_with(1), [1, 2, 4]);
+        assert_eq!(splits.shown_with(3), [3, 5]);
+        // The two tabs of a group change sides: the group is made again.
+        assert!(splits.dock(5, 3, Side::Below));
+        assert_eq!(splits.shown_with(3), [3, 5]);
+    }
+
+    #[test]
+    fn each_group_has_its_own_key() {
+        let mut splits = Splits::default();
+        splits.dock(2, 1, Side::Right);
+        let first = splits.group_of(1).unwrap().key;
+        splits.undock(2);
+        splits.dock(2, 1, Side::Right);
+        splits.dock(4, 3, Side::Right);
+
+        assert_ne!(splits.group_of(1).unwrap().key, first);
+        assert_ne!(
+            splits.group_of(1).unwrap().key,
+            splits.group_of(3).unwrap().key
+        );
+    }
+
+    #[test]
+    fn resize_changes_the_line_of_that_group() {
+        let mut splits = Splits::default();
+        splits.dock(2, 1, Side::Right);
+        let key = splits.group_of(1).unwrap().key;
+        let pane_grid::Node::Split { id, .. } = *splits.group_of(1).unwrap().panes.layout() else {
+            panic!("a group has a split");
+        };
+
+        splits.resize(key, id, 0.25);
+
+        assert!(matches!(
+            splits.group_of(1).unwrap().panes.layout(),
+            pane_grid::Node::Split { ratio, .. } if *ratio == 0.25
+        ));
+    }
+}

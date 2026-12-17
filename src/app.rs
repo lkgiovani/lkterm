@@ -2,6 +2,7 @@
 //!
 //! The parts with one job each are in the modules below.
 
+mod arrange;
 mod icon;
 mod remote;
 pub mod settings;
@@ -13,9 +14,10 @@ use std::collections::HashMap;
 
 use iced::keyboard::{self, Key, key::Named};
 use iced::theme::Palette;
-use iced::widget::{container, keyed_column, stack};
+use iced::widget::{container, mouse_area, pane_grid, space, stack};
 use iced::{
-    Element, Length, Point, Size, Subscription, Task, Theme, event, mouse, padding, window,
+    Background, Border, Color, Element, Point, Size, Subscription, Task, Theme, event, mouse,
+    padding, window,
 };
 use iced_term::TerminalView;
 use lkterm_ipc::NodeState;
@@ -24,6 +26,7 @@ use crate::data::install::Install;
 use crate::data::launch::Launch;
 use crate::data::prefs::{self, Prefs, SIDEBAR_DEFAULT, Zoom};
 use crate::data::profile::{self, Profile};
+use crate::data::split::{Group, Side, Splits};
 use crate::data::tree::{NodeId, Tree};
 use crate::theme::ui;
 use crate::view::menu::{self, Menu, Target};
@@ -35,6 +38,10 @@ use settings::Settings;
 use tab::Tab;
 
 pub const APP_NAME: &str = "lkterm";
+/// Space between two panes of a split. The user drags it to resize them.
+const PANE_GAP: f32 = 5.0;
+/// A pane is not made smaller than this.
+const PANE_MIN: f32 = 80.0;
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -62,6 +69,41 @@ pub enum Message {
     CloseActive,
     /// Close this tab and all tabs below it.
     Close(NodeId),
+    /// Open a new child of a tab, on screen together with it. `None`: the
+    /// tab on screen.
+    Split {
+        tab: Option<NodeId>,
+        side: Side,
+    },
+    /// Put this tab on screen together with the tab on screen.
+    ShowWith {
+        tab: NodeId,
+        side: Side,
+    },
+    /// Show a tab alone again. `None`: the tab on screen.
+    Unsplit(Option<NodeId>),
+    /// The user pressed a pane of the split.
+    PaneClicked(pane_grid::Pane),
+    /// The user moved the line between two panes.
+    PaneResized(pane_grid::ResizeEvent),
+    /// Show a field for the title of a tab in the tree. `None`: the tab on
+    /// screen.
+    Rename(Option<NodeId>),
+    /// The text in the field for the title.
+    RenameInput(String),
+    /// The user pressed Enter in the field for the title.
+    RenameSubmit,
+    /// The user wants another parent for a tab: the next tab the user
+    /// presses in the tree. `None`: the tab on screen.
+    Move(Option<NodeId>),
+    /// Put a tab, with the tabs below it, below `parent`. `None`: at the
+    /// top level.
+    MoveTo {
+        tab: NodeId,
+        parent: Option<NodeId>,
+    },
+    /// Leave the field for the title, or the move of a tab.
+    Cancel,
     /// The user pressed the right mouse button on the tab tree: on a tab,
     /// or beside the tabs.
     TreeMenu {
@@ -106,6 +148,18 @@ pub struct App {
     /// The menu of the right mouse button, while it is open.
     menu: Option<Menu>,
     settings: Settings,
+    /// The tabs that share the screen.
+    splits: Splits,
+    /// The title that the user types for a tab, while the field is open.
+    rename: Option<Rename>,
+    /// The tab that gets another parent: the next tab the user presses.
+    moving: Option<NodeId>,
+}
+
+/// A new title for a tab, before the user accepts it.
+struct Rename {
+    id: NodeId,
+    title: String,
 }
 
 impl App {
@@ -125,6 +179,9 @@ impl App {
             sidebar_drag: None,
             menu: None,
             settings: Settings::new(install),
+            splits: Splits::default(),
+            rename: None,
+            moving: None,
         };
         let launch = Launch::from_args().unwrap_or_else(|| app.profiles[0].launch(&[], None));
         let first = app
@@ -169,7 +226,7 @@ impl App {
         // Each action of the user closes the menu. The output of a program,
         // a request of `lk`, the result of an update and a new window are
         // not actions of the user.
-        let keeps_menu = matches!(
+        let from_user = !matches!(
             message,
             Message::Terminal(_)
                 | Message::Ipc(_)
@@ -179,8 +236,16 @@ impl App {
                     settings::Message::Checked(_) | settings::Message::Installed(_)
                 )
         );
-        if !keeps_menu {
+        if from_user {
             self.menu = None;
+            // An action ends the rename and the move too. The actions that
+            // are a step of one of them do not end that one.
+            if !matches!(message, Message::RenameInput(_) | Message::RenameSubmit) {
+                self.rename = None;
+            }
+            if !matches!(message, Message::Select(_)) {
+                self.moving = None;
+            }
         }
 
         match message {
@@ -188,8 +253,15 @@ impl App {
                 self.on_terminal(id, command)
             }
             Message::Terminal(iced_term::Event::ContextMenu(id, position)) => {
+                // The right button does not give the keys to a pane. The
+                // menu is for the tab on screen, so make this one that tab.
+                let focus = if self.active != Some(id) && self.is_shown(id) {
+                    self.select(id)
+                } else {
+                    Task::none()
+                };
                 self.open_menu(id, position);
-                Task::none()
+                focus
             }
             Message::Ipc(call) => {
                 let call = *call;
@@ -198,7 +270,11 @@ impl App {
                 let _ = call.reply.send(response);
                 task
             }
-            Message::Select(id) => self.select(id),
+            // While a tab moves, a press on a tab names the new parent.
+            Message::Select(id) => match self.moving.take() {
+                Some(tab) => self.move_to(tab, Some(id)),
+                None => self.select(id),
+            },
             Message::SelectNext => self.step(1),
             Message::SelectPrevious => self.step(-1),
             Message::New { profile, child } => {
@@ -207,6 +283,29 @@ impl App {
             }
             Message::NewChild { parent, profile } => self.open_shell(Some(profile), Some(parent)),
             Message::Close(id) => self.close(id),
+            Message::Split { tab, side } => self.split(tab.or(self.active), side),
+            Message::ShowWith { tab, side } => self.show_with(tab, side),
+            Message::Unsplit(tab) => self.unsplit(tab.or(self.active)),
+            Message::PaneClicked(pane) => self.on_pane_click(pane),
+            Message::PaneResized(resize) => {
+                self.on_pane_resize(resize);
+                Task::none()
+            }
+            Message::Rename(tab) => self.rename_start(tab.or(self.active)),
+            Message::RenameInput(title) => {
+                if let Some(rename) = &mut self.rename {
+                    rename.title = title;
+                }
+                Task::none()
+            }
+            Message::RenameSubmit => self.rename_submit(),
+            Message::Move(tab) => {
+                self.moving = tab.or(self.active).filter(|id| self.tree.contains(*id));
+                Task::none()
+            }
+            Message::MoveTo { tab, parent } => self.move_to(tab, parent),
+            // The update above closed the field or ended the move.
+            Message::Cancel => self.focus_active(),
             Message::TreeMenu { tab, position } => {
                 self.open_tree_menu(tab, position);
                 Task::none()
@@ -267,50 +366,62 @@ impl App {
             }) => Some(id),
             _ => None,
         };
+        let on_screen = self
+            .active
+            .map(|id| self.splits.shown_with(id))
+            .unwrap_or_default();
         let entries = self
             .tree
             .flatten()
             .into_iter()
             .filter_map(|(id, depth)| {
                 let tab = self.tabs.get(&id)?;
+                let active = self.active == Some(id);
+                let rename = self.rename.as_ref().filter(|rename| rename.id == id);
+
                 Some(Entry {
                     id,
                     depth,
                     title: tab.title().to_string(),
                     marker: tab.marker(),
-                    active: self.active == Some(id),
+                    active,
+                    shown: !active && on_screen.contains(&id),
                     targeted: menu_tab == Some(id),
+                    rename: rename.map(|rename| rename.title.clone()),
+                    moving: self.moving == Some(id),
                 })
             })
             .collect();
 
-        // The edge of the tree and the menu own the mouse and the keys
-        // while they are in use.
-        let inert = self.sidebar_drag.is_some() || self.menu.is_some();
+        // The edge of the tree, the menu, the field for a title and the
+        // move of a tab own the mouse and the keys while they are in use.
+        let modal = self.rename.is_some() || self.moving.is_some();
+        let inert = self.sidebar_drag.is_some() || self.menu.is_some() || modal;
         let shown = if self.settings.open {
             None
         } else {
-            self.active.and_then(|id| Some((id, self.tabs.get(&id)?)))
+            self.active.filter(|id| self.tabs.contains_key(id))
         };
         let terminal: Element<'_, Message> = match shown {
-            // The key gives each tab its own widget state. Without it, a
-            // tab that comes on screen keeps the size of the previous one.
-            Some((id, tab)) => {
-                let view = if inert {
-                    TerminalView::show_inert(&tab.term)
-                } else {
-                    TerminalView::show(&tab.term)
-                };
-                keyed_column([(id, view.map(Message::Terminal))])
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .into()
-            }
+            // The view of a terminal keeps its own state apart from the
+            // state of another terminal, so no key is needed here.
+            Some(id) => match self.splits.group_of(id) {
+                Some(group) => self.panes(group, id, inert),
+                None => self.terminal(id, inert),
+            },
             None if self.settings.open => {
                 view::settings::view(&self.settings).map(Message::Settings)
             }
             None => welcome::view(&self.profiles),
         };
+        // A press beside the tree ends the rename or the move. The area is
+        // always there: a new widget around the terminals would give them a
+        // new state. The area also compares the kind of widget inside it,
+        // so a split never gets the state of a terminal.
+        let mut terminal = mouse_area(terminal);
+        if modal {
+            terminal = terminal.on_press(Message::Cancel);
+        }
 
         // The tree is a layer over the terminal, not a column beside it.
         // A drag of its edge then moves only the tree. The terminal gets its
@@ -324,6 +435,7 @@ impl App {
             self.sidebar_drag.unwrap_or(width),
             self.sidebar_drag.is_some(),
             self.settings.open,
+            self.moving,
         );
 
         let mut layers = stack![terminal, sidebar];
@@ -352,11 +464,53 @@ impl App {
         }
         if self.menu.is_some() {
             events.push(event::listen_with(menu_events));
+        } else if self.rename.is_some() || self.moving.is_some() {
+            events.push(event::listen_with(cancel_events));
         } else if self.settings.open {
             events.push(event::listen_with(settings_events));
         }
 
         Subscription::batch(terminals.chain(events))
+    }
+
+    /// The terminal of one tab.
+    fn terminal(&self, id: NodeId, inert: bool) -> Element<'_, Message> {
+        match self.tabs.get(&id) {
+            Some(tab) if inert => TerminalView::show_inert(&tab.term).map(Message::Terminal),
+            Some(tab) => TerminalView::show(&tab.term).map(Message::Terminal),
+            None => space().into(),
+        }
+    }
+
+    /// The tabs of a split, each one in its pane. The pane of the tab that
+    /// has the keys has a line around it.
+    fn panes<'a>(&'a self, group: &'a Group, active: NodeId, inert: bool) -> Element<'a, Message> {
+        let line = |color| pane_grid::Line { color, width: 2.0 };
+
+        pane_grid(&group.panes, move |_, &id, _| {
+            let color = if id == active { ui::PURPLE } else { ui::BORDER };
+            let frame = container(self.terminal(id, inert))
+                .padding(1)
+                .style(move |_| {
+                    container::Style::default().border(Border::default().color(color).width(1))
+                });
+
+            pane_grid::Content::new(frame)
+        })
+        .spacing(PANE_GAP)
+        .min_size(PANE_MIN)
+        .on_click(Message::PaneClicked)
+        .on_resize(PANE_GAP, Message::PaneResized)
+        .style(move |_| pane_grid::Style {
+            // The panes are not dragged to another place.
+            hovered_region: pane_grid::Highlight {
+                background: Background::Color(Color::TRANSPARENT),
+                border: Border::default(),
+            },
+            picked_split: line(ui::ACCENT),
+            hovered_split: line(ui::PURPLE),
+        })
+        .into()
     }
 
     /// The user pressed the right mouse button on the terminal of a tab.
@@ -373,6 +527,7 @@ impl App {
             target: Target::Terminal {
                 can_copy: !tab.term.selection().is_empty(),
                 has_children: self.tree.has_children(id),
+                in_split: self.splits.group_of(id).is_some(),
             },
         });
     }
@@ -384,6 +539,8 @@ impl App {
                 id,
                 active: self.active == Some(id),
                 has_children: self.tree.has_children(id),
+                has_parent: self.tree.parent(id).is_some(),
+                in_split: self.splits.group_of(id).is_some(),
             },
             _ => Target::Tree,
         };
@@ -428,6 +585,21 @@ fn settings_events(
             key: Key::Named(Named::Escape),
             ..
         }) => Some(Message::Settings(settings::Message::Close)),
+        _ => None,
+    }
+}
+
+/// The Escape key leaves the field for a title and the move of a tab.
+fn cancel_events(
+    event: iced::Event,
+    _status: event::Status,
+    _window: window::Id,
+) -> Option<Message> {
+    match event {
+        iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: Key::Named(Named::Escape),
+            ..
+        }) => Some(Message::Cancel),
         _ => None,
     }
 }

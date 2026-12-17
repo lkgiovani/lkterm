@@ -8,6 +8,7 @@ use iced_term::bindings::{Binding, BindingAction, InputKind};
 
 use super::{Message, settings};
 use crate::data::prefs::Zoom;
+use crate::data::split::Side;
 use crate::view::sidebar::PROFILE_SHORTCUTS;
 
 /// All tab shortcuts use these modifiers, and no other.
@@ -34,17 +35,23 @@ const DIGITS: [key::Code; PROFILE_SHORTCUTS] = [
 
 /// The tab shortcuts with a letter or an arrow: a key, pressed with
 /// Ctrl+Shift, and what it does.
-fn shortcuts() -> [(InputKind, Message); 5] {
+fn shortcuts() -> [(InputKind, Message); 9] {
     let letter = |letter: &str| InputKind::Char(letter.to_string());
     let new = |child| Message::New {
         profile: None,
         child,
     };
+    // A new child of the tab on screen, beside it or below it.
+    let split = |side| Message::Split { tab: None, side };
 
     [
         (letter("t"), new(false)),
         (letter("n"), new(true)),
         (letter("w"), Message::CloseActive),
+        (letter("e"), split(Side::Right)),
+        (letter("o"), split(Side::Below)),
+        (letter("r"), Message::Rename(None)),
+        (letter("m"), Message::Move(None)),
         (InputKind::KeyCode(Named::ArrowDown), Message::SelectNext),
         (InputKind::KeyCode(Named::ArrowUp), Message::SelectPrevious),
     ]
@@ -198,6 +205,28 @@ mod tests {
         assert!(matches!(
             press(Key::Named(Named::ArrowUp), SHORTCUT_MODIFIERS),
             Some(Message::SelectPrevious)
+        ));
+        assert!(matches!(
+            press(Key::Character("E".into()), SHORTCUT_MODIFIERS),
+            Some(Message::Split {
+                tab: None,
+                side: Side::Right
+            })
+        ));
+        assert!(matches!(
+            press(Key::Character("O".into()), SHORTCUT_MODIFIERS),
+            Some(Message::Split {
+                tab: None,
+                side: Side::Below
+            })
+        ));
+        assert!(matches!(
+            press(Key::Character("R".into()), SHORTCUT_MODIFIERS),
+            Some(Message::Rename(None))
+        ));
+        assert!(matches!(
+            press(Key::Character("M".into()), SHORTCUT_MODIFIERS),
+            Some(Message::Move(None))
         ));
         assert!(press(t(), Modifiers::CTRL).is_none());
         assert!(press(t(), Modifiers::SHIFT).is_none());

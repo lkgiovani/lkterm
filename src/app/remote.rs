@@ -84,12 +84,17 @@ impl App {
                     .with_env(spawn.env);
                 match self.open(spawn.parent, profile, launch, spawn.title, true) {
                     Ok(id) => {
+                        if let (Some(side), Some(parent)) = (spawn.split, spawn.parent) {
+                            self.splits.dock(id, parent, side);
+                        }
                         // Without a tab on screen the window shows that it
                         // is empty. A tab exists now, so show it.
                         let task = if spawn.focus || self.active.is_none() {
                             self.select(id)
                         } else {
-                            Task::none()
+                            // A split changes the widget of the tab on
+                            // screen. That tab keeps the keys.
+                            self.focus_active()
                         };
                         (Response::Spawned { id }, task)
                     }
@@ -157,6 +162,20 @@ impl App {
                 }
                 None => (unknown_tab(id), Task::none()),
             },
+            Request::Move { id, parent } => {
+                let missing = [Some(id), parent]
+                    .into_iter()
+                    .flatten()
+                    .find(|tab| !self.tree.contains(*tab));
+                match missing {
+                    Some(tab) => (unknown_tab(tab), Task::none()),
+                    None if parent == Some(id) => {
+                        let message = format!("tab {id} cannot be its own parent");
+                        (Response::Error { message }, Task::none())
+                    }
+                    None => (Response::Done, self.move_to(id, parent)),
+                }
+            }
             Request::Profiles => {
                 let profiles = self.profiles.iter().map(|p| p.name.clone()).collect();
                 (Response::Profiles { profiles }, Task::none())

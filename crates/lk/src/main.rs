@@ -11,10 +11,10 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use lkterm_ipc::{
     ENV_CALLER_PATH, ENV_CLAUDE_ACCOUNT, ENV_NODE, ENV_SOCKET, NodeId, NodeInfo, NodeState,
-    Request, Response, Spawn,
+    Request, Response, Side, Spawn,
 };
 
 use answer::Seen;
@@ -33,7 +33,7 @@ type Ask<'a> = &'a dyn Fn(Request) -> Result<Response, String>;
     name = "lk",
     version,
     about = "Controls the lkterm tab tree from inside a tab",
-    after_help = "Example:\n  id=$(lk spawn --title tests -- cargo test)\n  lk wait $id\n  lk read $id --lines 40\n  lk close $id\n\nA child tab with Claude Code in it:\n  id=$(lk claude \"run the tests and fix what fails\")\n  lk ask $id                 # waits, then prints what is new\n  lk ask $id \"now commit\"    # types, waits, prints the answer"
+    after_help = "Example:\n  id=$(lk spawn --title tests -- cargo test)\n  lk wait $id\n  lk read $id --lines 40\n  lk close $id\n\nA child tab with Claude Code in it:\n  id=$(lk claude --split right \"run the tests and fix what fails\")\n  lk ask $id                 # waits, then prints what is new\n  lk ask $id \"now commit\"    # types, waits, prints the answer"
 )]
 struct Cli {
     /// Socket of the lkterm window. Default: the LKTERM_SOCKET variable.
@@ -90,6 +90,17 @@ enum Command {
         title: String,
         #[arg(long)]
         id: Option<NodeId>,
+    },
+    /// Put a tab, with the tabs below it, below another tab or at the top
+    /// level.
+    Move {
+        id: NodeId,
+        /// The new parent tab.
+        #[arg(long, required_unless_present = "root", conflicts_with = "root")]
+        parent: Option<NodeId>,
+        /// Put the tab at the top level, without a parent.
+        #[arg(long)]
+        root: bool,
     },
     /// Print the id of this tab.
     Id,
@@ -161,6 +172,26 @@ struct Place {
     /// Show the new tab at once. Default: it opens in the background.
     #[arg(long)]
     focus: bool,
+    /// Put the new tab on screen together with its parent, on this side of
+    /// it. The user then sees the two at the same time.
+    #[arg(long, value_enum, value_name = "SIDE", conflicts_with = "root")]
+    split: Option<SplitSide>,
+}
+
+/// The side of the parent tab where the new tab goes on screen.
+#[derive(Clone, Copy, ValueEnum)]
+enum SplitSide {
+    Right,
+    Below,
+}
+
+impl From<SplitSide> for Side {
+    fn from(side: SplitSide) -> Self {
+        match side {
+            SplitSide::Right => Side::Right,
+            SplitSide::Below => Side::Below,
+        }
+    }
 }
 
 impl Place {
@@ -184,6 +215,7 @@ impl Place {
             command,
             focus: self.focus,
             env,
+            split: self.split.map(Side::from),
         })
     }
 }
@@ -292,6 +324,14 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 None => own_id()?,
             };
             ask(Request::Title { id, title })?;
+        }
+        Command::Move {
+            id,
+            parent,
+            root: _,
+        } => {
+            // Without `--parent`, clap made sure that `--root` is there.
+            ask(Request::Move { id, parent })?;
         }
         Command::Profiles => match ask(Request::Profiles)? {
             Response::Profiles { profiles } => {
@@ -655,6 +695,50 @@ mod tests {
         .unwrap();
 
         assert_eq!(command, ["claude", "--model", "opus", "hello"]);
+    }
+
+    #[test]
+    fn move_needs_a_parent_or_the_top_level() {
+        let cli = Cli::parse_from(["lk", "move", "4", "--parent", "2"]);
+        assert!(matches!(
+            cli.command,
+            Command::Move {
+                id: 4,
+                parent: Some(2),
+                root: false
+            }
+        ));
+        let cli = Cli::parse_from(["lk", "move", "4", "--root"]);
+        assert!(matches!(
+            cli.command,
+            Command::Move {
+                id: 4,
+                parent: None,
+                root: true
+            }
+        ));
+        assert!(Cli::try_parse_from(["lk", "move", "4"]).is_err());
+        assert!(Cli::try_parse_from(["lk", "move", "4", "--root", "--parent", "2"]).is_err());
+    }
+
+    #[test]
+    fn a_new_tab_can_share_the_screen_with_its_parent() {
+        let cli = Cli::parse_from(["lk", "spawn", "--parent", "3", "--split", "below"]);
+        let Command::Spawn(args) = cli.command else {
+            panic!("expected spawn");
+        };
+        let spawn = args.place.spawn(Vec::new(), BTreeMap::new()).unwrap();
+        assert_eq!((spawn.parent, spawn.split), (Some(3), Some(Side::Below)));
+
+        let cli = Cli::parse_from(["lk", "claude", "--parent", "3", "--split", "right", "go"]);
+        let Command::Claude(args) = cli.command else {
+            panic!("expected claude");
+        };
+        assert!(matches!(args.place.split, Some(SplitSide::Right)));
+
+        // A tab at the top level has no parent to share the screen with.
+        assert!(Cli::try_parse_from(["lk", "spawn", "--root", "--split", "right"]).is_err());
+        assert!(Cli::try_parse_from(["lk", "spawn", "--split", "left"]).is_err());
     }
 
     #[test]
