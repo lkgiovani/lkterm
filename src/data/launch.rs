@@ -1,10 +1,10 @@
 //! The program that runs inside a tab, and its environment.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 use iced_term::settings::BackendSettings;
-use lkterm_ipc::{ENV_NODE, ENV_SOCKET, NodeId};
+use lkterm_ipc::{ENV_CALLER_PATH, ENV_CLAUDE_ACCOUNT, ENV_NODE, ENV_SOCKET, NodeId};
 
 /// What to start in a new tab.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,6 +15,8 @@ pub struct Launch {
     pub cwd: Option<PathBuf>,
     /// The first title of the tab.
     pub title: String,
+    /// More environment variables for the program.
+    pub env: BTreeMap<String, String>,
 }
 
 impl Launch {
@@ -38,7 +40,14 @@ impl Launch {
             args: args.to_vec(),
             cwd,
             title: program_name(program),
+            env: BTreeMap::new(),
         })
+    }
+
+    /// The same launch, with these variables for the program too.
+    pub fn with_env(mut self, env: BTreeMap<String, String>) -> Self {
+        self.env.extend(env);
+        self
     }
 
     pub fn settings(&self, id: NodeId) -> BackendSettings {
@@ -46,7 +55,7 @@ impl Launch {
             program: self.program.clone(),
             args: self.args.clone(),
             working_directory: self.cwd.clone().or_else(std::env::home_dir),
-            env: environment(id),
+            env: environment(id, &self.env),
         }
     }
 }
@@ -62,9 +71,10 @@ pub fn program_name(program: &str) -> String {
     name.to_string()
 }
 
-/// Variables that let a program in the tab talk to the window with `lk`.
-fn environment(id: NodeId) -> HashMap<String, String> {
-    let mut env = HashMap::new();
+/// Variables that let a program in the tab talk to the window with `lk`,
+/// and the variables of the launch.
+fn environment(id: NodeId, more: &BTreeMap<String, String>) -> HashMap<String, String> {
+    let mut env: HashMap<String, String> = more.clone().into_iter().collect();
     env.insert(ENV_NODE.to_string(), id.to_string());
     env.insert(
         ENV_SOCKET.to_string(),
@@ -81,20 +91,27 @@ fn environment(id: NodeId) -> HashMap<String, String> {
     #[cfg(windows)]
     {
         let current = std::env::var("WSLENV").unwrap_or_default();
-        env.insert("WSLENV".to_string(), wslenv_with_own_names(&current));
+        let more: Vec<&str> = more.keys().map(String::as_str).collect();
+        env.insert("WSLENV".to_string(), wslenv_with_own_names(&current, &more));
     }
 
     env
 }
 
-/// Adds the lkterm variables to a `WSLENV` list. The list is separated by `:`.
+/// Adds the lkterm variables to a `WSLENV` list, and the names in `more`.
+/// The list is separated by `:`.
+///
+/// The names cross in both directions. Into WSL: the tab id, the socket and
+/// the variables of the launch. Out of WSL, to `lk.exe`: the same, plus the
+/// `PATH` and the Claude account of the shell that calls it.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn wslenv_with_own_names(current: &str) -> String {
+fn wslenv_with_own_names(current: &str, more: &[&str]) -> String {
     let mut entries: Vec<&str> = current
         .split(':')
         .filter(|entry| !entry.is_empty())
         .collect();
-    for name in [ENV_NODE, ENV_SOCKET] {
+    let own = [ENV_NODE, ENV_SOCKET, ENV_CALLER_PATH, ENV_CLAUDE_ACCOUNT];
+    for name in own.into_iter().chain(more.iter().copied()) {
         if !entries.contains(&name) {
             entries.push(name);
         }
@@ -134,15 +151,38 @@ mod tests {
 
     #[test]
     fn wslenv_gets_the_lkterm_names_once() {
-        assert_eq!(wslenv_with_own_names(""), "LKTERM_ID:LKTERM_SOCKET");
         assert_eq!(
-            wslenv_with_own_names("WT_SESSION:WT_PROFILE_ID:"),
-            "WT_SESSION:WT_PROFILE_ID:LKTERM_ID:LKTERM_SOCKET"
+            wslenv_with_own_names("", &[]),
+            "LKTERM_ID:LKTERM_SOCKET:LKTERM_PATH:CLAUDE_CONFIG_DIR"
         );
         assert_eq!(
-            wslenv_with_own_names("LKTERM_SOCKET:GOPATH/p"),
-            "LKTERM_SOCKET:GOPATH/p:LKTERM_ID"
+            wslenv_with_own_names("WT_SESSION:WT_PROFILE_ID:", &[]),
+            "WT_SESSION:WT_PROFILE_ID:LKTERM_ID:LKTERM_SOCKET:LKTERM_PATH:CLAUDE_CONFIG_DIR"
         );
+        assert_eq!(
+            wslenv_with_own_names("LKTERM_SOCKET:GOPATH/p", &[]),
+            "LKTERM_SOCKET:GOPATH/p:LKTERM_ID:LKTERM_PATH:CLAUDE_CONFIG_DIR"
+        );
+    }
+
+    #[test]
+    fn wslenv_gets_the_names_of_the_launch_variables() {
+        assert_eq!(
+            wslenv_with_own_names("", &["EDITOR", "LKTERM_PATH"]),
+            "LKTERM_ID:LKTERM_SOCKET:LKTERM_PATH:CLAUDE_CONFIG_DIR:EDITOR"
+        );
+    }
+
+    #[test]
+    fn the_program_gets_the_variables_of_the_launch() {
+        let env = BTreeMap::from([("EDITOR".to_string(), "vi".to_string())]);
+        let launch = Launch::command(&["cargo".to_string()], None)
+            .unwrap()
+            .with_env(env);
+        let settings = launch.settings(3);
+
+        assert_eq!(settings.env.get("EDITOR").map(String::as_str), Some("vi"));
+        assert_eq!(settings.env.get(ENV_NODE).map(String::as_str), Some("3"));
     }
 
     #[test]

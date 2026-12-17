@@ -79,7 +79,9 @@ impl App {
                     Ok(profile) => profile,
                     Err(message) => return (Response::Error { message }, Task::none()),
                 };
-                let launch = self.profiles[profile].launch(&spawn.command, spawn.cwd.as_deref());
+                let launch = self.profiles[profile]
+                    .launch(&spawn.command, spawn.cwd.as_deref())
+                    .with_env(spawn.env);
                 match self.open(spawn.parent, profile, launch, spawn.title, true) {
                     Ok(id) => {
                         // Without a tab on screen the window shows that it

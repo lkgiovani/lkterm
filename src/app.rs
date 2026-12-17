@@ -39,8 +39,9 @@ pub const APP_NAME: &str = "lkterm";
 #[derive(Debug, Clone)]
 pub enum Message {
     Terminal(iced_term::Event),
-    /// A request from the `lk` command.
-    Ipc(Call),
+    /// A request from the `lk` command. It is in a box: a request can be
+    /// big, and every message would take that size.
+    Ipc(Box<Call>),
     Select(NodeId),
     SelectNext,
     SelectPrevious,
@@ -191,6 +192,7 @@ impl App {
                 Task::none()
             }
             Message::Ipc(call) => {
+                let call = *call;
                 let (response, task) = self.answer(call.request);
                 // The command may be gone already. Then nobody needs the answer.
                 let _ = call.reply.send(response);
@@ -339,7 +341,7 @@ impl App {
             .map(|tab| tab.term.subscription().map(Message::Terminal));
 
         let mut events = vec![
-            Subscription::run(remote::calls).map(Message::Ipc),
+            Subscription::run(remote::calls).map(|call| Message::Ipc(Box::new(call))),
             event::listen_with(shortcut::shortcut),
             window::open_events().map(Message::WindowOpened),
         ];

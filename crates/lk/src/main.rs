@@ -162,6 +162,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 cwd,
                 command: args.command,
                 focus: args.focus,
+                env: Default::default(),
             }))?;
             match response {
                 Response::Spawned { id } => println!("{id}"),

@@ -4,6 +4,7 @@
 //! Unix socket on Linux. One connection carries one request and one response.
 //! Each of them is one line of JSON.
 
+use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader, Write};
 use std::sync::Arc;
 
@@ -15,6 +16,12 @@ use serde::{Deserialize, Serialize};
 pub const ENV_SOCKET: &str = "LKTERM_SOCKET";
 /// Environment variable with the id of the tab a program runs in.
 pub const ENV_NODE: &str = "LKTERM_ID";
+/// Environment variable with the `PATH` of the Linux shell that called
+/// `lk`. A program that `lk` starts in a tab of WSL is found with it.
+pub const ENV_CALLER_PATH: &str = "LKTERM_PATH";
+/// Environment variable that names the account of Claude Code. `lk claude`
+/// gives the new Claude the account of the one that called it.
+pub const ENV_CLAUDE_ACCOUNT: &str = "CLAUDE_CONFIG_DIR";
 
 pub type NodeId = u64;
 
@@ -61,6 +68,9 @@ pub struct Spawn {
     pub command: Vec<String>,
     /// Show the new tab at once.
     pub focus: bool,
+    /// More environment variables for the program of the new tab.
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -195,11 +205,23 @@ mod tests {
             cwd: None,
             command: vec!["cargo".to_string(), "test".to_string()],
             focus: false,
+            env: BTreeMap::from([("EDITOR".to_string(), "vi".to_string())]),
         });
         let json = serde_json::to_string(&request).unwrap();
 
         assert!(!json.contains('\n'));
         assert_eq!(serde_json::from_str::<Request>(&json).unwrap(), request);
+    }
+
+    #[test]
+    fn a_spawn_from_an_older_lk_has_no_variables() {
+        let json =
+            r#"{"cmd":"spawn","parent":1,"title":null,"cwd":null,"command":[],"focus":false}"#;
+        let Request::Spawn(spawn) = serde_json::from_str(json).unwrap() else {
+            panic!("expected spawn");
+        };
+
+        assert!(spawn.env.is_empty());
     }
 
     #[test]

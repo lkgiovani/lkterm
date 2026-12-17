@@ -3,9 +3,22 @@
 //! On Windows there is PowerShell and one profile for each Linux
 //! distribution of WSL.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use super::launch::{Launch, program_name};
+
+/// How a tab of WSL starts a program.
+///
+/// `wsl.exe -e` gives a program only the basic `PATH` of the system. So a
+/// login `sh` goes first: it reads `/etc/profile` and `~/.profile`. When
+/// `lk` gave the `PATH` of the shell that called it, that one goes in front:
+/// the program is found the same way as in that shell. The `PATH` of the
+/// login `sh` stays behind it, because it has the directory of `lk.exe`.
+/// Then `exec "$@"` starts the program with its exact arguments. The
+/// interactive files of the user (`.bashrc`, `.zshrc`) are not read.
+const WSL_START: &str =
+    r#"if [ -n "${LKTERM_PATH:-}" ]; then PATH=$LKTERM_PATH:$PATH; fi; exec "$@""#;
 
 pub struct Profile {
     pub name: String,
@@ -43,6 +56,7 @@ impl Profile {
                     args: args.clone(),
                     cwd,
                     title: self.name.clone(),
+                    env: BTreeMap::new(),
                 })
             }
             Kind::Wsl { distro } => {
@@ -56,10 +70,10 @@ impl Profile {
                 ];
                 let title = match command.first() {
                     Some(program) => {
-                        // `-e` runs the program with these exact arguments.
+                        // `-e` runs a program with these exact arguments.
                         // Without it, `wsl.exe` gives the raw command line
                         // to a shell, which splits and expands it again.
-                        args.push("-e".to_string());
+                        args.extend(["-e", "sh", "-lc", WSL_START, "sh"].map(String::from));
                         args.extend(command.iter().cloned());
                         program_name(program)
                     }
@@ -71,6 +85,7 @@ impl Profile {
                     args,
                     cwd: None,
                     title,
+                    env: BTreeMap::new(),
                 }
             }
         }
@@ -266,6 +281,10 @@ mod tests {
                 "--cd",
                 r"\\wsl.localhost\Ubuntu\tmp",
                 "-e",
+                "sh",
+                "-lc",
+                WSL_START,
+                "sh",
                 "/usr/bin/printf",
                 "%s|",
                 "a  b",
