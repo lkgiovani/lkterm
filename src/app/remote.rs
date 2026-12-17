@@ -74,33 +74,7 @@ fn failure(message: &str) -> Response {
 impl App {
     pub(super) fn answer(&mut self, request: Request) -> (Response, Task<Message>) {
         match request {
-            Request::Spawn(spawn) => {
-                let profile = match self.spawn_profile(&spawn) {
-                    Ok(profile) => profile,
-                    Err(message) => return (Response::Error { message }, Task::none()),
-                };
-                let launch = self.profiles[profile]
-                    .launch(&spawn.command, spawn.cwd.as_deref())
-                    .with_env(spawn.env);
-                match self.open(spawn.parent, profile, launch, spawn.title, true) {
-                    Ok(id) => {
-                        if let (Some(side), Some(parent)) = (spawn.split, spawn.parent) {
-                            self.splits.dock(id, parent, side);
-                        }
-                        // Without a tab on screen the window shows that it
-                        // is empty. A tab exists now, so show it.
-                        let task = if spawn.focus || self.active.is_none() {
-                            self.select(id)
-                        } else {
-                            // A split changes the widget of the tab on
-                            // screen. That tab keeps the keys.
-                            self.focus_active()
-                        };
-                        (Response::Spawned { id }, task)
-                    }
-                    Err(message) => (Response::Error { message }, Task::none()),
-                }
-            }
+            Request::Spawn(spawn) => self.spawn(spawn),
             Request::List => {
                 let nodes = self
                     .tree
@@ -219,6 +193,35 @@ impl App {
             idle_ms: tab.last_output.elapsed().as_millis() as u64,
             focused: self.active == Some(id),
         })
+    }
+
+    /// Opens the tab that `lk spawn` asks for.
+    fn spawn(&mut self, spawn: Spawn) -> (Response, Task<Message>) {
+        let profile = match self.spawn_profile(&spawn) {
+            Ok(profile) => profile,
+            Err(message) => return (Response::Error { message }, Task::none()),
+        };
+        let launch = self.profiles[profile]
+            .launch(&spawn.command, spawn.cwd.as_deref())
+            .with_env(spawn.env);
+        match self.open(spawn.parent, profile, launch, spawn.title, true) {
+            Ok(id) => {
+                if let (Some(side), Some(parent)) = (spawn.split, spawn.parent) {
+                    self.splits.dock(id, parent, side);
+                }
+                // Without a tab on screen the window shows that it
+                // is empty. A tab exists now, so show it.
+                let task = if spawn.focus || self.active.is_none() {
+                    self.select(id)
+                } else {
+                    // A split changes the widget of the tab on
+                    // screen. That tab keeps the keys.
+                    self.focus_active()
+                };
+                (Response::Spawned { id }, task)
+            }
+            Err(message) => (Response::Error { message }, Task::none()),
+        }
     }
 
     /// The profile for a tab that `lk` asks for: the named one, or the one
