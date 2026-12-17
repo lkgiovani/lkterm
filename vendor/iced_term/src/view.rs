@@ -168,10 +168,20 @@ impl<'a> TerminalView<'a> {
                 );
             },
             iced::mouse::Event::WheelScrolled { delta } => {
+                // lkterm: the cell under the mouse now. The stored one is
+                // only kept up to date for a view with the keys.
+                let point = Backend::selection_point(
+                    cursor_position.x - layout_position.x,
+                    cursor_position.y - layout_position.y,
+                    &terminal_content.terminal_size,
+                    terminal_content.display_offset,
+                );
                 Self::handle_wheel_scrolled(
                     state,
                     *delta,
                     &self.term.font.measure,
+                    &terminal_mode,
+                    point,
                     &mut commands,
                 );
             },
@@ -294,22 +304,53 @@ impl<'a> TerminalView<'a> {
         state: &mut TerminalViewState,
         delta: ScrollDelta,
         font_measure: &Size<f32>,
+        terminal_mode: &TermMode,
+        point: TerminalGridPoint,
         commands: &mut Vec<Command>,
     ) {
-        match delta {
+        let lines = match delta {
             ScrollDelta::Lines { y, .. } => {
-                let lines = y.signum() * y.abs().round();
-                commands.push(Command::Scroll(lines as i32));
+                (y.signum() * y.abs().round()) as i32
             },
             ScrollDelta::Pixels { y, .. } => {
                 state.scroll_pixels -= y;
                 let line_height = font_measure.height; // Assume this method exists and gives the height of a line
                 let lines = (state.scroll_pixels / line_height).trunc();
                 state.scroll_pixels %= line_height;
-                if lines != 0.0 {
-                    commands.push(Command::Scroll(lines as i32));
-                }
+                lines as i32
             },
+        };
+        if lines == 0 {
+            return;
+        }
+
+        // lkterm: a program that asked for the mouse gets the wheel as
+        // presses of the wheel buttons, one for each line. Upstream gave
+        // it arrow keys in the alternate screen, as to a program without
+        // the mouse: a program that moves its own text with the wheel got
+        // "up" and "down" in the place where the user types.
+        //
+        // With Shift, the wheel moves the lines of the terminal itself.
+        // The alternate screen has no such lines, so Shift changes nothing
+        // there.
+        let own_lines = state.keyboard_modifiers.shift()
+            && !terminal_mode.contains(TermMode::ALT_SCREEN);
+        if terminal_mode.intersects(TermMode::MOUSE_MODE) && !own_lines {
+            let button = if lines > 0 {
+                MouseButton::ScrollUp
+            } else {
+                MouseButton::ScrollDown
+            };
+            for _ in 0..lines.unsigned_abs() {
+                commands.push(Command::MouseReport(
+                    button.clone(),
+                    state.keyboard_modifiers,
+                    point,
+                    true,
+                ));
+            }
+        } else {
+            commands.push(Command::Scroll(lines));
         }
     }
 
@@ -1432,6 +1473,7 @@ mod tests {
         use super::*;
         use crate::font::TermFont;
         use crate::settings::FontSettings;
+        use alacritty_terminal::index::{Column, Line};
 
         #[test]
         fn scroll_with_lines_downward() {
@@ -1443,6 +1485,8 @@ mod tests {
                 &mut state,
                 ScrollDelta::Lines { y: 3.0, x: 0.0 }, // Scroll down 3 lines
                 &font.measure,
+                &TermMode::empty(),
+                TerminalGridPoint::default(),
                 &mut commands,
             );
 
@@ -1460,6 +1504,8 @@ mod tests {
                 &mut state,
                 ScrollDelta::Lines { y: -2.0, x: 0.0 },
                 &font.measure,
+                &TermMode::empty(),
+                TerminalGridPoint::default(),
                 &mut commands,
             );
 
@@ -1477,6 +1523,8 @@ mod tests {
                 &mut state,
                 ScrollDelta::Pixels { y: 45.0, x: 0.0 },
                 &font.measure,
+                &TermMode::empty(),
+                TerminalGridPoint::default(),
                 &mut commands,
             );
 
@@ -1495,12 +1543,109 @@ mod tests {
                 &mut state,
                 ScrollDelta::Pixels { y: -60.0, x: 0.0 },
                 &font.measure,
+                &TermMode::empty(),
+                TerminalGridPoint::default(),
                 &mut commands,
             );
 
             assert_eq!(commands.len(), 1);
             assert!(matches!(commands[0], Command::Scroll(3)));
             assert_eq!(state.scroll_pixels, 5.4000034);
+        }
+
+        /// The commands for a turn of the wheel by `lines`, in a terminal
+        /// with these modes.
+        fn turn(
+            lines: f32,
+            mode: TermMode,
+            modifiers: Modifiers,
+        ) -> Vec<Command> {
+            let mut state = TerminalViewState::new();
+            state.keyboard_modifiers = modifiers;
+            let font = TermFont::new(FontSettings::default());
+            let mut commands = Vec::new();
+
+            TerminalView::handle_wheel_scrolled(
+                &mut state,
+                ScrollDelta::Lines { y: lines, x: 0.0 },
+                &font.measure,
+                &mode,
+                TerminalGridPoint::new(Line(4), Column(7)),
+                &mut commands,
+            );
+
+            commands
+        }
+
+        #[test]
+        fn a_program_with_the_mouse_gets_the_wheel() {
+            let mode = TermMode::ALT_SCREEN
+                | TermMode::ALTERNATE_SCROLL
+                | TermMode::MOUSE_REPORT_CLICK
+                | TermMode::SGR_MOUSE;
+
+            // One press of a wheel button for each line, at the cell under
+            // the mouse.
+            let up = turn(2.0, mode, Modifiers::empty());
+            assert_eq!(up.len(), 2);
+            for command in &up {
+                assert!(matches!(
+                    command,
+                    Command::MouseReport(MouseButton::ScrollUp, _, point, true)
+                        if *point == TerminalGridPoint::new(Line(4), Column(7))
+                ));
+            }
+
+            let down = turn(-1.0, mode, Modifiers::empty());
+            assert_eq!(down.len(), 1);
+            assert!(matches!(
+                down[0],
+                Command::MouseReport(MouseButton::ScrollDown, _, _, true)
+            ));
+
+            // The other two kinds of mouse reports count too.
+            for kind in [TermMode::MOUSE_DRAG, TermMode::MOUSE_MOTION] {
+                let commands = turn(1.0, kind, Modifiers::empty());
+                assert!(matches!(
+                    commands[0],
+                    Command::MouseReport(MouseButton::ScrollUp, _, _, true)
+                ));
+            }
+        }
+
+        #[test]
+        fn a_program_without_the_mouse_gets_no_wheel_button() {
+            // The terminal moves its own lines, or sends arrow keys in the
+            // alternate screen: the backend decides.
+            for mode in [
+                TermMode::empty(),
+                TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL,
+            ] {
+                let commands = turn(3.0, mode, Modifiers::empty());
+                assert_eq!(commands.len(), 1);
+                assert!(matches!(commands[0], Command::Scroll(3)));
+            }
+
+            // A turn too small for one line does nothing.
+            assert!(turn(0.2, TermMode::empty(), Modifiers::empty()).is_empty());
+        }
+
+        #[test]
+        fn shift_keeps_the_wheel_for_the_lines_of_the_terminal() {
+            let mouse = TermMode::MOUSE_REPORT_CLICK | TermMode::SGR_MOUSE;
+
+            let commands = turn(2.0, mouse, Modifiers::SHIFT);
+            assert_eq!(commands.len(), 1);
+            assert!(matches!(commands[0], Command::Scroll(2)));
+
+            // The alternate screen has no lines of its own to show.
+            let commands =
+                turn(2.0, mouse | TermMode::ALT_SCREEN, Modifiers::SHIFT);
+            assert_eq!(commands.len(), 2);
+            assert!(matches!(
+                commands[0],
+                Command::MouseReport(MouseButton::ScrollUp, _, _, true)
+            ));
         }
     }
 }

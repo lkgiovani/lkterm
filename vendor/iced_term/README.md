@@ -48,5 +48,10 @@ Fork of [iced_term](https://github.com/Harzu/iced_term) 0.8.0 by Ilya Shvyryalki
   application the terminal id and the point of the window. The application shows its menu.
 - **`TerminalView::show_inert`.** A view that only draws. Keys and the mouse do nothing in it.
   Use it while a menu or a drag owns the input.
+- **The wheel goes to a program that asked for the mouse.** The program gets one press of a
+  wheel button for each line. Upstream gave it arrow keys in the alternate screen, as to a
+  program without the mouse: a program that moves its own text with the wheel, such as Claude
+  Code, got "up" and "down" in the place where the user types. With Shift, the wheel moves the
+  lines of the terminal itself, when the screen has such lines.
 - **`Terminal::selection` and `Terminal::paste`.** The application can copy the selected text
   and paste a text without a key binding, for example from a menu.
