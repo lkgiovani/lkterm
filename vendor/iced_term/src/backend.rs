@@ -21,7 +21,7 @@ use std::cmp::min;
 use std::io::Result;
 use std::ops::{Index, RangeInclusive};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 
 const URL_REGEX: &str = r#"(ipfs:|ipns:|magnet:|mailto:|gemini://|gopher://|https://|http://|news:|file://|git://|ssh:|ftp://)[^\u{0000}-\u{001F}\u{007F}-\u{009F}<>"\s{-}\^⟨⟩`]+"#;
@@ -138,7 +138,11 @@ impl From<TerminalSize> for WindowSize {
 pub struct Backend {
     term: Arc<FairMutex<Term<EventProxy>>>,
     size: TerminalSize,
-    notifier: Notifier,
+    /// The way to the program. `None`: the terminal has no program, or its
+    /// program was stopped.
+    notifier: Option<Notifier>,
+    /// The last directory that the shell reported.
+    cwd: Arc<Mutex<Option<String>>>,
     last_content: RenderableContent,
     wakeup_pending: Arc<AtomicBool>,
     pub(crate) url_regex: RegexSearch,
@@ -163,9 +167,42 @@ impl Backend {
             escape_args: true,
         };
 
+        let (mut backend, event_proxy) = Self::parts(pty_event_proxy_sender);
+        let cwd = backend.cwd.clone();
+        let pty =
+            Drained::new(tty::new(&pty_config, backend.size.into(), id)?, cwd);
+
+        // `true`: read what the program wrote before it ended.
+        let drain_on_exit = true;
+        let pty_event_loop = EventLoop::new(
+            backend.term.clone(),
+            event_proxy,
+            pty,
+            drain_on_exit,
+            false,
+        )?;
+
+        backend.notifier = Some(Notifier(pty_event_loop.channel()));
+        let _ = pty_event_loop.spawn();
+
+        Ok(backend)
+    }
+
+    /// A terminal without a program. It shows nothing until a program
+    /// writes to it, and keys go nowhere.
+    pub fn detached(
+        pty_event_proxy_sender: mpsc::UnboundedSender<Event>,
+    ) -> Self {
+        Self::parts(pty_event_proxy_sender).0
+    }
+
+    /// A terminal without a program, and the way for a program to tell it
+    /// about events.
+    fn parts(
+        pty_event_proxy_sender: mpsc::UnboundedSender<Event>,
+    ) -> (Self, EventProxy) {
         let config = term::Config::default();
         let terminal_size = TerminalSize::default();
-        let pty = Drained(tty::new(&pty_config, terminal_size.into(), id)?);
 
         let wakeup_pending = Arc::new(AtomicBool::new(false));
         let event_proxy = EventProxy {
@@ -181,30 +218,29 @@ impl Backend {
         };
         initial_content.snapshot(&mut term);
 
-        let term = Arc::new(FairMutex::new(term));
-
-        // `true`: read what the program wrote before it ended.
-        let drain_on_exit = true;
-        let pty_event_loop = EventLoop::new(
-            term.clone(),
-            event_proxy,
-            pty,
-            drain_on_exit,
-            false,
-        )?;
-
-        let notifier = Notifier(pty_event_loop.channel());
-
-        let _ = pty_event_loop.spawn();
-
-        Ok(Self {
-            term: term.clone(),
+        let backend = Self {
+            term: Arc::new(FairMutex::new(term)),
             size: terminal_size,
-            notifier,
+            notifier: None,
+            cwd: Arc::new(Mutex::new(None)),
             last_content: initial_content,
             wakeup_pending,
             url_regex: RegexSearch::new(URL_REGEX).expect("invalid url regexp"),
-        })
+        };
+
+        (backend, event_proxy)
+    }
+
+    /// The last directory that the shell reported with OSC 7.
+    pub fn cwd(&self) -> Option<String> {
+        self.cwd.lock().ok()?.clone()
+    }
+
+    /// Sends bytes to the program, if there is one.
+    fn notify<B: Into<Cow<'static, [u8]>>>(&self, bytes: B) {
+        if let Some(notifier) = &self.notifier {
+            notifier.notify(bytes);
+        }
     }
 
     pub fn handle(&mut self, cmd: Command) -> Action {
@@ -228,9 +264,7 @@ impl Backend {
                     Event::ResetTitle => {
                         action = Action::ResetTitle;
                     },
-                    Event::PtyWrite(pty) => {
-                        self.notifier.notify(pty.into_bytes())
-                    },
+                    Event::PtyWrite(pty) => self.notify(pty.into_bytes()),
                     _ => {},
                 };
             },
@@ -350,7 +384,7 @@ impl Backend {
             c
         );
 
-        self.notifier.notify(msg.as_bytes().to_vec());
+        self.notify(msg.as_bytes().to_vec());
     }
 
     fn normal_mouse_report(&self, point: Point, button: u8, is_utf8: bool) {
@@ -382,7 +416,7 @@ impl Backend {
             msg.push(32 + 1 + line.0 as u8);
         }
 
-        self.notifier.notify(msg);
+        self.notify(msg);
     }
 
     fn start_selection(
@@ -481,7 +515,9 @@ impl Backend {
         // A resize makes the shell repaint. Send it only when it is real,
         // or every event causes output, and that output causes an event.
         if grid_changed || cell_changed {
-            self.notifier.on_resize(size.into());
+            if let Some(notifier) = &mut self.notifier {
+                notifier.on_resize(size.into());
+            }
         }
         if grid_changed {
             terminal.resize(TermSize::new(
@@ -492,7 +528,7 @@ impl Backend {
     }
 
     fn write<I: Into<Cow<'static, [u8]>>>(&self, input: I) {
-        self.notifier.notify(input);
+        self.notify(input);
     }
 
     fn scroll(&mut self, terminal: &mut Term<EventProxy>, delta_value: i32) {
@@ -511,7 +547,7 @@ impl Backend {
                     content.push(line_cmd);
                 }
 
-                self.notifier.notify(content);
+                self.notify(content);
             } else {
                 terminal.grid_mut().scroll_display(scroll);
             }
@@ -673,7 +709,9 @@ impl Backend {
     /// Stops the loop of the PTY. The loop drops the PTY, and that ends the
     /// program. The terminal and its text stay.
     pub fn stop(&mut self) {
-        let _ = self.notifier.0.send(Msg::Shutdown);
+        if let Some(notifier) = self.notifier.take() {
+            let _ = notifier.0.send(Msg::Shutdown);
+        }
     }
 }
 

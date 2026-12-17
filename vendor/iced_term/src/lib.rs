@@ -3,6 +3,7 @@ pub mod bindings;
 pub mod settings;
 
 mod backend;
+mod cwd;
 mod font;
 mod pty;
 mod terminal;

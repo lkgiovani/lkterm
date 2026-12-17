@@ -55,24 +55,57 @@ impl Terminal {
         // Unbounded: the PTY thread must never wait for the UI thread.
         // Redraw requests are merged, so the queue stays short.
         let (backend_event_tx, backend_event_rx) = mpsc::unbounded_channel();
-        let theme = Theme::new(settings.theme);
-        let font = TermFont::new(settings.font);
+        let backend =
+            backend::Backend::new(id, backend_event_tx, settings.backend)?;
 
-        Ok(Self {
+        Ok(Self::with_backend(
+            id,
+            settings.font,
+            settings.theme,
+            backend,
+            backend_event_rx,
+        ))
+    }
+
+    /// A terminal without a program. It shows an empty screen. The
+    /// backend settings are not used.
+    pub fn detached(id: u64, settings: Settings) -> Self {
+        let (backend_event_tx, backend_event_rx) = mpsc::unbounded_channel();
+        let backend = backend::Backend::detached(backend_event_tx);
+
+        Self::with_backend(
+            id,
+            settings.font,
+            settings.theme,
+            backend,
+            backend_event_rx,
+        )
+    }
+
+    fn with_backend(
+        id: u64,
+        font: FontSettings,
+        theme: ThemeSettings,
+        backend: backend::Backend,
+        backend_event_rx: UnboundedReceiver<AlacrittyEvent>,
+    ) -> Self {
+        Self {
             id,
             generation: GENERATIONS.fetch_add(1, Ordering::Relaxed),
             widget_id: iced::widget::Id::unique(),
-            font,
-            theme,
+            font: TermFont::new(font),
+            theme: Theme::new(theme),
             bindings: BindingsLayout::default(),
             cache: Cache::default(),
-            backend: backend::Backend::new(
-                id,
-                backend_event_tx,
-                settings.backend,
-            )?,
+            backend,
             backend_event_rx: Arc::new(Mutex::new(backend_event_rx)),
-        })
+        }
+    }
+
+    /// The last directory that the shell of the terminal reported with
+    /// OSC 7. `None`: it reported none.
+    pub fn cwd(&self) -> Option<String> {
+        self.backend.cwd()
     }
 
     pub fn widget_id(&self) -> &iced::widget::Id {
