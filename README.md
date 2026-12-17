@@ -32,6 +32,7 @@
 |---|---|
 | **Abas em árvore** | Uma aba abre abas filhas, e as filhas também. A barra mostra a árvore e o estado de cada aba: rodando, com saída nova, terminou bem ou terminou com erro. |
 | **Comando `lk`** | Um programa dentro de uma aba cria, lê, espera e fecha outras abas. Assim um agente, como o Claude Code, roda tarefas em abas filhas e lê o resultado. |
+| **Claude em abas filhas** | `lk claude "tarefa"` abre um Claude Code novo em uma aba filha. `lk ask` conversa com ele e devolve só a resposta, para gastar poucos tokens. Um arquivo dá nome às contas. |
 | **Perfis** | PowerShell e cada distribuição Linux do WSL. Cada perfil tem um número e um atalho. |
 | **Menu do botão direito** | No terminal: copiar, colar e fechar. Na barra: nova aba, nova filha e fechar a aba clicada. |
 | **Zoom e barra ajustável** | `Ctrl` `+` e `Ctrl` `-` mudam o tamanho de tudo. O mouse muda a largura da barra. O lkterm guarda os dois valores. |
@@ -202,6 +203,8 @@ e o lkterm coloca essa pasta no `PATH` de cada aba.
 
 ```
 lk spawn [--title T] [--profile P] [--cwd DIR] [--parent ID | --root] [--focus] [-- programa args]
+lk claude [--account NOME] [--title T] [--profile P] [--cwd DIR] [--parent ID | --root] [--focus] [tarefa] [-- args]
+lk ask ID [--idle SEGUNDOS] [--timeout SEGUNDOS] [--lines N] [texto]
 lk profiles
 lk list [--json]
 lk read ID [--lines N | --all]
@@ -216,6 +219,10 @@ lk id
 - `spawn` cria uma filha da aba onde ele roda e imprime o número da aba nova.
   A aba nova abre em segundo plano. Ela usa o perfil da aba mãe, ou o de `--profile`.
   Sem programa, ela abre o shell do perfil.
+- `claude` abre uma filha com um Claude Code novo e imprime o número da aba.
+  A tarefa é a primeira mensagem para ele.
+- `ask` digita o texto na aba, espera a aba ficar quieta e imprime só o que é novo.
+  Sem texto, ele espera e imprime o que mudou desde o último `ask` nessa aba.
 - `profiles` lista os nomes dos perfis.
 - `read` imprime o texto da aba: as últimas 100 linhas, ou tudo com `--all`.
 - `send` digita o texto na aba. `--enter` aperta Enter no fim.
@@ -234,13 +241,99 @@ lk read $a --lines 40
 lk close $a; lk close $b
 ```
 
-Dentro do WSL, chame `lk.exe`. As variáveis da aba passam para o WSL pelo `WSLENV`.
+### Claude Code em abas filhas
+
+Um Claude abre outro com dois comandos:
+
+```
+id=$(lk claude "rode os testes e corrija o que falhar")
+lk ask $id                          # espera e imprime o que o filho escreveu
+lk ask $id "agora faça o commit"    # digita, espera e imprime só a resposta
+lk close $id
+```
+
+O `ask` existe para gastar pouco. A tela de um Claude Code tem muito desenho, e um agente
+paga por cada linha que lê. Por isso o `ask` não imprime a tela inteira. Ele tira:
+
+- o que um `ask` anterior já mostrou;
+- as linhas vazias;
+- o eco do texto que ele mesmo digitou;
+- a caixa de entrada e as linhas de estado no fim da tela.
+
+Os limites:
+
+- A aba está quieta quando fica 3 segundos sem imprimir. Mude com `--idle`.
+- Ele mostra as últimas 40 linhas novas. Mude com `--lines`. Para ver tudo, use `lk read ID --all`.
+- Depois de 100 segundos ele imprime o que tem e sai com código 124. Mude com `--timeout`.
+  Chame `lk ask ID` de novo para ver o resto.
+
+O `ask` funciona com qualquer programa, não só com o Claude Code.
+
+Para todo Claude Code da máquina saber disso, coloque estas linhas no `~/.claude/CLAUDE.md`:
+
+```markdown
+## lkterm
+Quando `lk id` imprime um número, esta sessão roda em uma aba do lkterm.
+Para delegar uma tarefa a outro Claude, em uma aba filha que o usuário vê:
+- `id=$(lk claude "tarefa")` abre o filho e imprime o número da aba.
+- `lk ask $id` espera e imprime só o que é novo. `lk ask $id "texto"` digita antes.
+- `lk close $id` fecha a aba. `lk --help` mostra o resto.
+```
+
+### Contas do Claude Code
+
+O Claude Code guarda cada conta em uma pasta, e a variável `CLAUDE_CONFIG_DIR` escolhe a pasta.
+O `lk claude` trata disso assim:
+
+- Sem `--account`, o filho usa a conta do pai. O `lk` repassa o `CLAUDE_CONFIG_DIR` de quem chamou.
+- Com `--account NOME`, o filho usa as variáveis dessa conta.
+
+As contas ficam em um arquivo que você escreve: `%APPDATA%\lkterm\config.json`.
+Copie o [`config.example.json`](config.example.json) e mude os nomes:
+
+```json
+{
+  "claude": {
+    "command": ["claude"],
+    "accounts": {
+      "pessoal": {},
+      "trabalho": { "CLAUDE_CONFIG_DIR": "/home/voce/.claude-trabalho" }
+    }
+  }
+}
+```
+
+- `accounts`: cada conta é um nome e as variáveis de ambiente dela.
+  Uma conta vazia (`{}`) é a conta padrão do Claude Code, sem variável.
+- `command`: o programa e os primeiros argumentos. O padrão é `["claude"]`.
+- Sem o arquivo, o `lk claude` funciona: ele roda `claude` na conta do pai.
+
+```
+lk claude --account trabalho "revise o PR aberto"
+```
+
+### No WSL
+
+O `lk` é um programa de Windows. Em um shell do WSL, instale o script que chama o `lk.exe`:
+
+```
+install -m 755 scripts/lk-wsl.sh ~/.local/bin/lk
+```
+
+O script faz duas coisas que o `lk.exe` sozinho não faz:
+
+- Ele passa o `PATH` do shell para a aba nova. O programa da aba é achado do mesmo jeito
+  que no shell que chamou.
+- Dentro do tmux, ele pega as variáveis da aba no cliente do tmux. Um shell dentro do tmux
+  não recebe as variáveis da aba, então o `lk.exe` sozinho não sabe em qual aba está.
+
+Sem o script, chame `lk.exe`. Funciona em uma aba de WSL fora do tmux.
 
 Em uma aba de WSL, a filha roda na mesma distribuição e na mesma pasta:
 
 ```
 cd ~/projeto
-lk.exe spawn --title testes -- make test     # roda no Ubuntu, em ~/projeto
+lk spawn --title testes -- make test     # roda no Ubuntu, em ~/projeto
 ```
 
 De uma aba do PowerShell, escolha o perfil:
@@ -249,13 +342,15 @@ De uma aba do PowerShell, escolha o perfil:
 lk spawn --profile Ubuntu -- uname -sr
 ```
 
-O programa de uma aba de WSL recebe os argumentos exatos, sem passar por um shell.
-Por isso ele não lê o `.zshrc` nem o `.bashrc`. O `PATH` é o básico do sistema:
-um programa de `~/.local/bin`, por exemplo, precisa do caminho completo.
+O programa de uma aba de WSL recebe os argumentos exatos: nenhum shell divide ou expande
+de novo. Antes dele roda um `sh` de login, que lê o `/etc/profile` e o `~/.profile`.
+O `.zshrc` e o `.bashrc` não são lidos. Com o script acima, o `PATH` do shell que chamou
+vai na frente.
 
 Como funciona: a janela escuta em um canal local (named pipe no Windows) com o nome
 `lkterm-<pid>`. Cada aba recebe `LKTERM_SOCKET` (o nome do canal) e `LKTERM_ID` (o número
 da aba). Cada pedido é uma linha de JSON, e a resposta também. O protocolo está em `crates/lkterm_ipc`.
+As variáveis passam entre o Windows e o WSL pelo `WSLENV`.
 
 ## Como é feito
 
@@ -356,9 +451,11 @@ vendor/               código de terceiros com mudanças
   iced_term/          fork do widget de terminal
   iced_tiny_skia/     renderizador do iced com uma correção
 assets/               ícone: desenhos, .png, .ico e o arquivo de recursos do Windows
+config.example.json   exemplo do arquivo de contas do lk claude
 docs/                 imagens deste README
 installer/            instalador para Windows (Inno Setup) e o teste dele
 scripts/win.sh        build e instalação para desenvolvimento
+scripts/lk-wsl.sh     o comando lk para um shell do WSL
 scripts/release.sh    prepara uma versão
 scripts/icon.sh       desenha os arquivos do ícone
 .github/workflows/    ci, package (build e instalador) e release
