@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/lk", "crates/lkterm_ipc", "vendor/iced_term"]
-# A copy of another project with one fix. It keeps its own style and lints.
+# A copy of another project with two fixes. It keeps its own style and lints.
 exclude = ["vendor/iced_tiny_skia"]
 
 [workspace.package]
@@ -52,7 +52,8 @@ winreg = "0.56.0"
 # Puts the icon into lkterm.exe.
 embed-resource = "3"
 
-# The software renderer of iced, with a fix for slow text in a canvas.
+# The software renderer of iced, with two fixes: slow text in a canvas, and a shadow
+# that became darker each time a part of the window was drawn again.
 # See vendor/iced_tiny_skia/README.md.
 [patch.crates-io]
 iced_tiny_skia = { path = "vendor/iced_tiny_skia" }
@@ -75,3 +76,6 @@ strip = true
 [dev-dependencies]
 # Shows the window without a screen and presses on it. See src/app/tests.rs.
 iced_test = "0.14"
+# The renderer by itself, and the pixels it writes to. See tests/renderer.rs.
+iced_tiny_skia = "0.14"
+tiny-skia = "0.11"

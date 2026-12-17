@@ -218,8 +218,17 @@ impl Layer {
             &previous.quads,
             &current.quads,
             |(quad, _)| {
+                // lkterm: the shadow of a quad is a part of what it draws.
+                let shadow = quad.shadow;
+                let reach = if shadow.color.a > 0.0 {
+                    shadow.blur_radius
+                        + shadow.offset.x.abs().max(shadow.offset.y.abs())
+                } else {
+                    0.0
+                };
+
                 quad.bounds
-                    .expand(1.0)
+                    .expand(1.0 + reach)
                     .intersection(&current.bounds)
                     .into_iter()
                     .collect()

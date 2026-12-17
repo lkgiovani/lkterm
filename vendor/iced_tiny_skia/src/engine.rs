@@ -47,12 +47,11 @@ impl Engine {
     ) {
         let physical_bounds = quad.bounds * transformation;
 
-        if !clip_bounds.intersects(&physical_bounds) {
-            return;
-        }
-
-        let clip_mask = (!physical_bounds.is_within(&clip_bounds))
-            .then_some(clip_mask as &_);
+        // lkterm: the test for the clip bounds comes after the shadow. The
+        // shadow is larger than the quad, and it needs the mask too.
+        let full_mask: &tiny_skia::Mask = clip_mask;
+        let clip_mask =
+            (!physical_bounds.is_within(&clip_bounds)).then_some(full_mask);
 
         let transform = into_transform(transformation);
 
@@ -87,12 +86,31 @@ impl Engine {
                 .into_iter()
                 .map(|radius| radius * transformation.scale_factor())
                 .collect::<Vec<_>>();
+            // lkterm: only the part of the shadow in the clip bounds. Before,
+            // each pass drew the full shadow, also when the pass was for a
+            // small part of the frame. Outside of that part nothing cleared
+            // the pixels first, so the shadow became darker with each pass.
+            let visible = shadow_bounds
+                .intersection(&clip_bounds)
+                .unwrap_or(Rectangle::with_size(crate::core::Size::ZERO));
+            let left = visible.x.floor().max(0.0);
+            let top = visible.y.floor().max(0.0);
+            let right = (visible.x + visible.width).ceil();
+            let bottom = (visible.y + visible.height).ceil();
             let (x, y, width, height) = (
-                shadow_bounds.x as u32,
-                shadow_bounds.y as u32,
-                shadow_bounds.width as u32,
-                shadow_bounds.height as u32,
+                left as u32,
+                top as u32,
+                (right - left).max(0.0) as u32,
+                (bottom - top).max(0.0) as u32,
             );
+            let shadow_mask = (!Rectangle {
+                x: left,
+                y: top,
+                width: right - left,
+                height: bottom - top,
+            }
+            .is_within(&clip_bounds))
+            .then_some(full_mask);
             let half_width = physical_bounds.width / 2.0;
             let half_height = physical_bounds.height / 2.0;
 
@@ -148,9 +166,15 @@ impl Engine {
                     pixmap.as_ref(),
                     &tiny_skia::PixmapPaint::default(),
                     tiny_skia::Transform::default(),
-                    None,
+                    // lkterm: was `None`.
+                    shadow_mask,
                 );
             }
+        }
+
+        // lkterm: this test was the first thing of the function.
+        if !clip_bounds.intersects(&physical_bounds) {
+            return;
         }
 
         pixels.fill_path(

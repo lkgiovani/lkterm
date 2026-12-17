@@ -1,13 +1,15 @@
 # iced_tiny_skia (copy for lkterm)
 
 This is `iced_tiny_skia` 0.14.1, the software renderer of [iced](https://github.com/iced-rs/iced),
-with one fix. The root `Cargo.toml` uses it in place of the released crate (`[patch.crates-io]`).
+with two fixes. The root `Cargo.toml` uses it in place of the released crate (`[patch.crates-io]`).
 
 License: MIT, the same as iced. See `LICENSE`.
 
-## The fix
+## The fixes
 
-**Text in a canvas was slow.** The renderer draws each text of a canvas through a clip mask. The
+### Text in a canvas was slow
+
+The renderer draws each text of a canvas through a clip mask. The
 mask has the size of the window. The renderer built the mask again for each text, and all texts
 of one layer need the same mask.
 
@@ -20,11 +22,33 @@ it. The same frame takes 3 ms.
 - `src/engine.rs`: `Engine::text_mask_bounds`, `Engine::forget_text_mask`, `adjust_text_mask`.
 - `src/lib.rs`: one call to `forget_text_mask` before the texts of each layer.
 
+### A shadow became darker with each pass
+
+When a part of the window changes, the renderer draws only that part again: it clears the part,
+then draws each quad through a mask for the part. It drew the shadow of a quad without the mask.
+So each pass put the full shadow on the window again, also on the pixels that the pass did not
+clear. Below the quad itself a shadow has half of its color.
+
+A menu has a shadow. Each move of the mouse to another line of the menu was one pass: the other
+lines became darker, until they were black.
+
+Now the renderer draws only the part of the shadow that is in the part of the window, through the
+mask. It draws that part also when the quad itself is outside. The damage of a quad that changes
+includes its shadow.
+
+- `src/engine.rs`: `Engine::draw_quad`.
+- `src/layer.rs`: `Layer::damage`.
+- Test: `tests/renderer.rs` of lkterm.
+
 All changes have a comment that starts with `lkterm:`.
 
 ## Update
 
 To move to a new version of iced: copy `src/` and `Cargo.toml` of the new `iced_tiny_skia` from
-`~/.cargo/registry/src/`, then look for `adjust_clip_mask` in `src/engine.rs`. If `draw_text`
-still calls it for each text, apply the fix again. If not, delete this directory and the
-`[patch.crates-io]` entry.
+`~/.cargo/registry/src/`, then:
+
+1. Look for `adjust_clip_mask` in `src/engine.rs`. If `draw_text` still calls it for each text,
+   apply the first fix again.
+2. Run `cargo test --test renderer`. If it fails, apply the second fix again.
+
+If the new version needs none of the two, delete this directory and the `[patch.crates-io]` entry.
