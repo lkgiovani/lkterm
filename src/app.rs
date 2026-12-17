@@ -9,6 +9,9 @@ pub mod settings;
 mod shortcut;
 mod tab;
 mod tabs;
+// The tests start `sh` in the tabs.
+#[cfg(all(test, unix))]
+mod tests;
 
 use std::collections::HashMap;
 

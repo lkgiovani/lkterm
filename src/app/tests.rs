@@ -1,0 +1,809 @@
+//! The window, used the way a user uses it: these tests show it without a
+//! screen, press on what it shows, and type.
+//!
+//! The widgets keep their state between two steps, as in the real window:
+//! which one has the keys, the size that a terminal reported. The tasks of
+//! the application run too, so a request for the keys has its effect.
+//!
+//! Set `LKTERM_SHOTS` to a directory to get a picture of some steps.
+
+use std::task::{Context, Poll};
+use std::time::Instant;
+
+use iced::advanced::clipboard;
+use iced::advanced::renderer::Headless;
+use iced::advanced::widget::Operation;
+use iced::advanced::widget::operation::{self, Outcome};
+use iced::futures::StreamExt;
+use iced::futures::executor::block_on;
+use iced::futures::task::noop_waker;
+use iced::{Event, Font, Pixels, Point, Size, mouse};
+use iced_test::runtime::task::into_stream;
+use iced_test::runtime::user_interface::{Cache, UserInterface};
+use iced_test::runtime::{Action, Task};
+use iced_test::selector::Selector;
+use iced_test::{Simulator, simulator};
+
+use super::*;
+use crate::data::launch::Launch;
+
+/// The size of the window at the start of a test.
+const WINDOW: Size = Size::new(1000.0, 600.0);
+/// A window that is still has nothing more to say after this many frames.
+const FRAMES: usize = 20;
+
+/// Who gets a key that the user presses.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Keys {
+    /// The terminal of this tab.
+    Terminal(NodeId),
+    /// The field for the title of a tab.
+    Field,
+}
+
+/// A window with tabs that run `sh`. The tabs have a title each, and the
+/// tests find a tab by it.
+struct Window {
+    app: App,
+    size: Size,
+    renderer: iced::Renderer,
+    /// What the widgets keep between two steps.
+    cache: Option<Cache>,
+    cursor: mouse::Cursor,
+    /// The last size that the terminal of each tab reported.
+    sizes: HashMap<NodeId, Size>,
+}
+
+impl Window {
+    /// A window with these tabs at the top level. The first one is on
+    /// screen.
+    fn with_tabs(titles: &[&str]) -> Self {
+        // The software renderer needs no graphics card.
+        let renderer = block_on(<iced::Renderer as Headless>::new(
+            Font::DEFAULT,
+            Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .expect("a renderer without a screen");
+
+        let mut window = Self {
+            app: App {
+                tree: Tree::default(),
+                tabs: HashMap::new(),
+                active: None,
+                layout: None,
+                profiles: vec![Profile::native("sh", "/bin/sh")],
+                prefs: Prefs::default(),
+                sidebar_drag: None,
+                menu: None,
+                settings: Settings::new(None),
+                splits: Splits::default(),
+                rename: None,
+                moving: None,
+            },
+            size: WINDOW,
+            renderer,
+            cache: None,
+            cursor: mouse::Cursor::Unavailable,
+            sizes: HashMap::new(),
+        };
+        for title in titles {
+            window.open(None, title);
+        }
+        if let Some(&(first, _)) = window.app.tree.flatten().first() {
+            window.give(Message::Select(first));
+        }
+        window.settle();
+
+        window
+    }
+
+    /// Opens a tab below `parent`, in the background.
+    fn open(&mut self, parent: Option<NodeId>, title: &str) -> NodeId {
+        let launch = Launch::command(&["/bin/sh".to_string()], None).unwrap();
+
+        self.app
+            .open(parent, 0, launch, Some(title.to_string()), false)
+            .unwrap()
+    }
+
+    /// Makes the widgets of the window from the state of the application,
+    /// with what they kept from the step before, and lets `act` use them.
+    fn ui<T>(
+        &mut self,
+        act: impl FnOnce(
+            &mut UserInterface<'_, Message, Theme, iced::Renderer>,
+            &mut iced::Renderer,
+        ) -> T,
+    ) -> T {
+        let cache = self.cache.take().unwrap_or_default();
+        let mut ui = UserInterface::build(self.app.view(), self.size, cache, &mut self.renderer);
+        let result = act(&mut ui, &mut self.renderer);
+        self.cache = Some(ui.into_cache());
+
+        result
+    }
+
+    /// Gives events to the widgets. Returns what they ask of the
+    /// application.
+    fn send(&mut self, events: Vec<Event>) -> Vec<Message> {
+        let cursor = self.cursor;
+        let mut messages = Vec::new();
+        self.ui(|ui, renderer| {
+            let _ = ui.update(
+                &events,
+                cursor,
+                renderer,
+                &mut clipboard::Null,
+                &mut messages,
+            );
+        });
+
+        messages
+    }
+
+    /// Gives a message to the application and runs the task that comes
+    /// back.
+    fn give(&mut self, message: Message) {
+        if let Message::Terminal(iced_term::Event::BackendCall(id, command)) = &message
+            && let iced_term::BackendCommand::Resize(Some(size), _) = command
+        {
+            self.sizes.insert(*id, *size);
+        }
+        let task = self.app.update(message);
+        self.run(task);
+    }
+
+    /// Runs a task of the application: what it asks of the widgets and the
+    /// messages that it makes. A task that waits for something else stops
+    /// there.
+    fn run(&mut self, task: Task<Message>) {
+        let Some(mut actions) = into_stream(task) else {
+            return;
+        };
+        let waker = noop_waker();
+        let mut context = Context::from_waker(&waker);
+
+        while let Poll::Ready(Some(action)) = actions.poll_next_unpin(&mut context) {
+            match action {
+                Action::Widget(operation) => self.operate(operation),
+                Action::Output(message) => self.give(message),
+                _ => {}
+            }
+        }
+    }
+
+    fn operate(&mut self, operation: Box<dyn Operation>) {
+        let mut next = Some(operation);
+        while let Some(mut operation) = next.take() {
+            self.ui(|ui, renderer| ui.operate(renderer, operation.as_mut()));
+            if let Outcome::Chain(chained) = operation.finish() {
+                next = Some(chained);
+            }
+        }
+    }
+
+    /// Draws frames until the window has nothing more to say. A window
+    /// that never gets there has two parts that answer each other without
+    /// an end.
+    fn settle(&mut self) {
+        for _ in 0..FRAMES {
+            let frame = Event::Window(window::Event::RedrawRequested(Instant::now()));
+            let messages = self.send(vec![frame]);
+            if messages.is_empty() {
+                return;
+            }
+            for message in messages {
+                self.give(message);
+            }
+        }
+
+        panic!("the window is not still after {FRAMES} frames");
+    }
+
+    /// What the user does in one step: the events, then what follows.
+    fn step(&mut self, events: Vec<Event>) {
+        for message in self.send(events) {
+            self.give(message);
+        }
+        self.settle();
+    }
+
+    /// Does what a message asks, as a shortcut or the `lk` command does.
+    fn ask(&mut self, message: Message) {
+        self.give(message);
+        self.settle();
+    }
+
+    /// Moves the mouse to a point of the window.
+    fn point_at(&mut self, point: Point) {
+        self.cursor = mouse::Cursor::Available(point);
+        self.step(vec![Event::Mouse(mouse::Event::CursorMoved {
+            position: point,
+        })]);
+    }
+
+    /// Presses a button of the mouse at a point of the window, and lets it
+    /// go.
+    fn press_at(&mut self, point: Point, button: mouse::Button) {
+        self.point_at(point);
+        self.step(vec![Event::Mouse(mouse::Event::ButtonPressed(button))]);
+        self.step(vec![Event::Mouse(mouse::Event::ButtonReleased(button))]);
+    }
+
+    /// Presses the left button on a text of the window.
+    fn click(&mut self, text: &str) {
+        let point = self.place_of(text);
+        self.press_at(point, mouse::Button::Left);
+    }
+
+    /// Presses the right button on a text of the window.
+    fn right_click(&mut self, text: &str) {
+        let point = self.place_of(text);
+        self.press_at(point, mouse::Button::Right);
+    }
+
+    /// Presses a key and lets it go.
+    fn tap(&mut self, key: Named) {
+        self.step(simulator::tap_key(key, None).collect());
+    }
+
+    fn find<S>(&mut self, selector: S) -> Option<S::Output>
+    where
+        S: Selector + Send,
+        S::Output: Clone + Send,
+    {
+        let mut search = selector.find();
+        self.ui(|ui, renderer| ui.operate(renderer, &mut operation::black_box(&mut search)));
+
+        match search.finish() {
+            Outcome::Some(found) => found,
+            _ => None,
+        }
+    }
+
+    /// The middle of a text of the window.
+    fn place_of(&mut self, text: &str) -> Point {
+        let found = self
+            .find(text)
+            .unwrap_or_else(|| panic!("'{text}' is not on screen"));
+
+        found.bounds().center()
+    }
+
+    fn shows(&mut self, text: &str) -> bool {
+        self.find(text).is_some()
+    }
+
+    /// A point of the terminal area. `x` and `y` go from 0 to 1 in it.
+    fn in_terminal(&self, x: f32, y: f32) -> Point {
+        let left = self.app.prefs.sidebar_width + sidebar::EDGE;
+
+        Point::new(left + (self.size.width - left) * x, self.size.height * y)
+    }
+
+    /// True when the widget with this name has the keys.
+    fn has_focus(&mut self, target: iced::widget::Id) -> bool {
+        let mut search = operation::focusable::is_focused(target);
+        self.ui(|ui, renderer| ui.operate(renderer, &mut operation::black_box(&mut search)));
+
+        matches!(search.finish(), Outcome::Some(true))
+    }
+
+    /// Tells who gets a key. For the terminals it types a letter, which
+    /// does not get to a program. A letter changes what the field for a
+    /// title keeps, so the field tells if it has the keys.
+    fn keys(&mut self) -> Vec<Keys> {
+        if self.has_focus(sidebar::rename_field()) {
+            return vec![Keys::Field];
+        }
+
+        let mut keys: Vec<Keys> = self
+            .send(simulator::typewrite("x").collect())
+            .into_iter()
+            .filter_map(|message| match message {
+                Message::Terminal(iced_term::Event::BackendCall(
+                    id,
+                    iced_term::BackendCommand::Write(_),
+                )) => Some(Keys::Terminal(id)),
+                _ => None,
+            })
+            .collect();
+        keys.sort();
+        keys.dedup();
+
+        keys
+    }
+
+    /// True when the terminal of each of these tabs reported this size.
+    /// Two panes that share a line can differ by one point.
+    fn have_size(&self, tabs: &[NodeId], size: Size) -> bool {
+        tabs.iter().all(|id| {
+            let reported = self.sizes[id];
+
+            (reported.width - size.width).abs() <= 1.0
+                && (reported.height - size.height).abs() <= 1.0
+        })
+    }
+
+    /// The tabs in the order of the tree, each with its depth.
+    fn tree(&self) -> Vec<(NodeId, usize)> {
+        self.app.tree.flatten()
+    }
+
+    fn title(&self, id: NodeId) -> &str {
+        self.app.tabs[&id].title()
+    }
+
+    /// The tabs on screen, in the order of their panes.
+    fn on_screen(&self) -> Vec<NodeId> {
+        self.app
+            .active
+            .map(|id| self.app.splits.shown_with(id))
+            .unwrap_or_default()
+    }
+
+    /// Saves a picture of the window, when the user asked for pictures.
+    /// The picture has new widgets: it does not show who has the keys.
+    fn picture(&self, name: &str) {
+        let Some(directory) = std::env::var_os("LKTERM_SHOTS") else {
+            return;
+        };
+        let path = std::path::Path::new(&directory).join(name);
+        let _ = std::fs::remove_file(path.with_extension("png"));
+
+        let mut ui = Simulator::with_size(Default::default(), self.size, self.app.view());
+        let snapshot = ui.snapshot(&self.app.theme()).unwrap();
+        snapshot.matches_image(path).unwrap();
+    }
+}
+
+#[test]
+fn the_menu_of_a_tab_renames_it() {
+    let mut window = Window::with_tabs(&["um", "dois"]);
+    assert_eq!(window.keys(), [Keys::Terminal(1)]);
+
+    window.right_click("dois");
+    assert!(matches!(
+        window.app.menu,
+        Some(Menu {
+            target: Target::Tab { id: 2, .. },
+            ..
+        })
+    ));
+    window.click("Renomear aba");
+
+    // The field has the title of the tab, and the keys. The menu is closed.
+    assert!(window.app.menu.is_none());
+    let rename = window.app.rename.as_ref().unwrap();
+    assert_eq!((rename.id, rename.title.as_str()), (2, "dois"));
+    assert_eq!(window.keys(), [Keys::Field]);
+    window.picture("rename");
+
+    // The old title is selected, so the first key takes its place. The tab
+    // keeps its title until the user accepts the new one.
+    window.step(simulator::typewrite("api").collect());
+    assert_eq!(window.app.rename.as_ref().unwrap().title, "api");
+    assert_eq!(window.title(2), "dois");
+
+    window.tap(Named::Enter);
+
+    assert!(window.app.rename.is_none());
+    assert_eq!(window.title(2), "api");
+    assert!(window.shows("api") && !window.shows("dois"));
+    // The terminal on screen has the keys again.
+    assert_eq!(window.keys(), [Keys::Terminal(1)]);
+}
+
+#[test]
+fn spaces_around_a_title_are_not_part_of_it() {
+    let mut window = Window::with_tabs(&["um"]);
+    window.ask(Message::Rename(None));
+    window.ask(Message::RenameInput("  servidor ".to_string()));
+
+    window.tap(Named::Enter);
+
+    assert_eq!(window.title(1), "servidor");
+}
+
+#[test]
+fn an_empty_title_gives_the_tab_its_first_title_again() {
+    let mut window = Window::with_tabs(&["um"]);
+
+    window.ask(Message::Rename(Some(1)));
+    window.ask(Message::RenameInput(String::new()));
+    window.ask(Message::RenameSubmit);
+
+    assert_eq!(window.title(1), "sh");
+}
+
+#[test]
+fn another_action_leaves_the_rename_without_a_change() {
+    let mut window = Window::with_tabs(&["um", "dois"]);
+    window.ask(Message::Rename(Some(1)));
+    window.ask(Message::RenameInput("outro".to_string()));
+
+    window.click("dois");
+
+    assert!(window.app.rename.is_none());
+    assert_eq!(window.title(1), "um");
+    assert_eq!(window.app.active, Some(2));
+    assert_eq!(window.keys(), [Keys::Terminal(2)]);
+
+    // A press on the terminal does the same.
+    window.ask(Message::Rename(Some(1)));
+    assert_eq!(window.keys(), [Keys::Field]);
+    window.press_at(window.in_terminal(0.5, 0.5), mouse::Button::Left);
+    assert!(window.app.rename.is_none());
+    assert_eq!(window.keys(), [Keys::Terminal(2)]);
+}
+
+#[test]
+fn the_output_of_a_program_does_not_end_the_rename() {
+    let mut window = Window::with_tabs(&["um"]);
+    window.ask(Message::Rename(Some(1)));
+
+    let wakeup =
+        iced_term::BackendCommand::ProcessAlacrittyEvent(iced_term::AlacrittyEvent::Wakeup);
+    window.ask(Message::Terminal(iced_term::Event::BackendCall(1, wakeup)));
+
+    assert!(window.app.rename.is_some());
+    assert_eq!(window.keys(), [Keys::Field]);
+}
+
+#[test]
+fn a_press_on_another_tab_makes_it_the_parent() {
+    let mut window = Window::with_tabs(&["um", "dois", "três"]);
+
+    window.right_click("três");
+    window.click("Mover para outra aba…");
+
+    assert_eq!(window.app.moving, Some(3));
+    assert!(window.shows("Mover a aba 3"));
+    // No program gets a key while the user chooses.
+    assert_eq!(window.keys(), []);
+    window.picture("move");
+
+    window.click("dois");
+
+    // The press named the parent. It did not select that tab.
+    assert_eq!(window.tree(), [(1, 0), (2, 0), (3, 1)]);
+    assert_eq!(window.app.moving, None);
+    assert_eq!(window.app.active, Some(1));
+    assert!(!window.shows("Mover a aba 3"));
+    assert_eq!(window.keys(), [Keys::Terminal(1)]);
+}
+
+#[test]
+fn a_parent_goes_below_its_own_child() {
+    let mut window = Window::with_tabs(&["um"]);
+    window.open(Some(1), "dois");
+    window.open(Some(1), "três");
+
+    window.right_click("um");
+    window.click("Mover para outra aba…");
+    window.click("dois");
+
+    // The child takes the place of the parent. The other child stays with
+    // the tab that moved.
+    assert_eq!(window.tree(), [(2, 0), (1, 1), (3, 2)]);
+}
+
+#[test]
+fn the_move_has_three_ways_out() {
+    let mut window = Window::with_tabs(&["um"]);
+    window.open(Some(1), "dois");
+
+    window.ask(Message::Move(Some(2)));
+    window.click("cancelar");
+    assert_eq!(window.app.moving, None);
+    assert_eq!(window.tree(), [(1, 0), (2, 1)]);
+    assert_eq!(window.keys(), [Keys::Terminal(1)]);
+
+    // A press beside the tree.
+    window.ask(Message::Move(Some(2)));
+    window.press_at(window.in_terminal(0.5, 0.5), mouse::Button::Left);
+    assert_eq!(window.app.moving, None);
+    assert_eq!(window.tree(), [(1, 0), (2, 1)]);
+    assert_eq!(window.keys(), [Keys::Terminal(1)]);
+
+    window.ask(Message::Move(Some(2)));
+    window.click("aba principal");
+    assert_eq!(window.app.moving, None);
+    assert_eq!(window.tree(), [(1, 0), (2, 0)]);
+}
+
+#[test]
+fn the_menu_makes_a_child_a_tab_of_the_top_level() {
+    let mut window = Window::with_tabs(&["um"]);
+    window.open(Some(1), "dois");
+    window.open(Some(2), "três");
+
+    window.right_click("dois");
+    window.click("Tornar aba principal");
+
+    // The tab below it goes with it.
+    assert_eq!(window.tree(), [(1, 0), (2, 0), (3, 1)]);
+}
+
+#[test]
+fn the_menu_of_the_terminal_splits_the_screen_with_a_new_child() {
+    let mut window = Window::with_tabs(&["um"]);
+
+    window.press_at(window.in_terminal(0.5, 0.5), mouse::Button::Right);
+    assert!(matches!(
+        window.app.menu,
+        Some(Menu {
+            target: Target::Terminal {
+                in_split: false,
+                ..
+            },
+            ..
+        })
+    ));
+    window.click("Dividir à direita");
+
+    // The new tab is a child, it is beside its parent, and it has the keys.
+    assert_eq!(window.tree(), [(1, 0), (2, 1)]);
+    assert_eq!(window.on_screen(), [1, 2]);
+    assert_eq!(window.app.active, Some(2));
+    assert_eq!(window.keys(), [Keys::Terminal(2)]);
+    window.picture("split-right");
+
+    // A press on the other pane gives it the keys.
+    window.press_at(window.in_terminal(0.25, 0.5), mouse::Button::Left);
+    assert_eq!(window.app.active, Some(1));
+    assert_eq!(window.on_screen(), [1, 2]);
+    assert_eq!(window.keys(), [Keys::Terminal(1)]);
+
+    // The pane on the left gets a pane below it.
+    window.ask(Message::Split {
+        tab: None,
+        side: Side::Below,
+    });
+    assert_eq!(window.tree(), [(1, 0), (2, 1), (3, 1)]);
+    assert_eq!(window.on_screen(), [1, 2, 3]);
+    assert_eq!(window.keys(), [Keys::Terminal(3)]);
+    window.picture("split-three");
+
+    // The menu of a pane is for that pane, also when another one had the keys.
+    window.press_at(window.in_terminal(0.75, 0.5), mouse::Button::Right);
+    assert_eq!(window.app.active, Some(2));
+    window.click("Tirar da divisão");
+    assert_eq!(window.on_screen(), [2]);
+    assert_eq!(window.keys(), [Keys::Terminal(2)]);
+
+    window.click("um");
+    assert_eq!(window.on_screen(), [1, 3]);
+    assert_eq!(window.keys(), [Keys::Terminal(1)]);
+}
+
+#[test]
+fn a_tab_that_exists_joins_the_tab_on_screen() {
+    let mut window = Window::with_tabs(&["um", "dois"]);
+
+    window.right_click("dois");
+    window.click("Mostrar abaixo da aba atual");
+
+    assert_eq!(window.on_screen(), [1, 2]);
+    assert_eq!(window.app.active, Some(2));
+    assert_eq!(window.keys(), [Keys::Terminal(2)]);
+    // The tree did not change: a split is not a place in the tree.
+    assert_eq!(window.tree(), [(1, 0), (2, 0)]);
+    window.picture("split-below");
+}
+
+#[test]
+fn a_split_and_a_tab_alone_take_turns_on_screen() {
+    let mut window = Window::with_tabs(&["um", "outra"]);
+    window.ask(Message::Split {
+        tab: None,
+        side: Side::Right,
+    });
+
+    for _ in 0..2 {
+        window.click("outra");
+        assert_eq!(window.on_screen(), [2]);
+        assert_eq!(window.keys(), [Keys::Terminal(2)]);
+
+        window.click("um");
+        assert_eq!(window.on_screen(), [1, 3]);
+        assert_eq!(window.keys(), [Keys::Terminal(1)]);
+    }
+
+    // The same with the settings page between them.
+    window.ask(Message::Settings(settings::Message::Toggle));
+    window.click("um");
+    assert_eq!(window.keys(), [Keys::Terminal(1)]);
+}
+
+#[test]
+fn each_tab_has_the_size_of_its_place_on_screen() {
+    let mut window = Window::with_tabs(&["um", "outra"]);
+    let full = window.sizes[&1];
+    // A tab that is alone on screen gives its size to the tabs to come.
+    assert_eq!(window.app.layout, Some(full));
+
+    window.ask(Message::Split {
+        tab: None,
+        side: Side::Right,
+    });
+    let pane = window.sizes[&1];
+    assert!(window.have_size(&[3], pane));
+    assert!(pane.width < full.width / 2.0 && pane.height < full.height);
+    // The size of a pane is not the size of the tabs to come.
+    assert_eq!(window.app.layout, Some(full));
+
+    window.click("outra");
+    window.ask(Message::Split {
+        tab: None,
+        side: Side::Right,
+    });
+    assert!(window.have_size(&[2, 4], pane));
+
+    // The window gets smaller while the second split is on screen. The
+    // first split gets the new size when it comes back.
+    window.size = Size::new(800.0, 500.0);
+    window.settle();
+    let smaller = window.sizes[&2];
+    assert!(smaller.width < pane.width - 50.0 && smaller.height < pane.height - 50.0);
+    assert!(window.have_size(&[1, 3], pane));
+
+    window.click("um");
+    assert!(window.have_size(&[1, 3], smaller));
+}
+
+#[test]
+fn a_tab_that_leaves_a_split_gets_the_size_of_the_full_area() {
+    let mut window = Window::with_tabs(&["um", "outra"]);
+    let full = window.sizes[&1];
+    window.ask(Message::Split {
+        tab: None,
+        side: Side::Right,
+    });
+    assert!(window.sizes[&1].width < full.width / 2.0);
+
+    // The other tab of the split goes away while another tab is on screen.
+    window.click("outra");
+    window.ask(Message::Close(3));
+    assert!(window.app.splits.group_of(1).is_none());
+
+    window.click("um");
+    assert_eq!(window.sizes[&1], full);
+    assert_eq!(window.keys(), [Keys::Terminal(1)]);
+}
+
+#[test]
+fn the_line_between_two_panes_moves_with_the_mouse() {
+    let mut window = Window::with_tabs(&["um"]);
+    window.ask(Message::Split {
+        tab: None,
+        side: Side::Right,
+    });
+    let ratio = |window: &Window| match window.app.splits.group_of(1).unwrap().panes.layout() {
+        pane_grid::Node::Split { ratio, .. } => *ratio,
+        pane_grid::Node::Pane(_) => panic!("a split has a line"),
+    };
+    assert_eq!(ratio(&window), 0.5);
+    let before = window.sizes[&1];
+
+    window.point_at(window.in_terminal(0.5, 0.5));
+    window.step(vec![Event::Mouse(mouse::Event::ButtonPressed(
+        mouse::Button::Left,
+    ))]);
+    window.point_at(window.in_terminal(0.4, 0.5));
+    window.point_at(window.in_terminal(0.3, 0.5));
+    window.step(vec![Event::Mouse(mouse::Event::ButtonReleased(
+        mouse::Button::Left,
+    ))]);
+
+    assert!(
+        (ratio(&window) - 0.3).abs() < 0.02,
+        "ratio: {}",
+        ratio(&window)
+    );
+    assert!(window.sizes[&1].width < before.width && window.sizes[&2].width > before.width);
+    // The press on the line gave the keys to no other pane.
+    assert_eq!(window.app.active, Some(2));
+    assert_eq!(window.keys(), [Keys::Terminal(2)]);
+}
+
+#[test]
+fn a_closed_tab_leaves_its_split() {
+    let mut window = Window::with_tabs(&["um"]);
+    window.ask(Message::Split {
+        tab: None,
+        side: Side::Right,
+    });
+    window.ask(Message::Split {
+        tab: None,
+        side: Side::Below,
+    });
+    assert_eq!(window.tree(), [(1, 0), (2, 1), (3, 2)]);
+    assert_eq!(window.on_screen(), [1, 2, 3]);
+
+    // A tab without the keys goes away. The keys stay where they were.
+    window.ask(Message::Select(2));
+    window.ask(Message::Close(3));
+    assert_eq!(window.on_screen(), [1, 2]);
+    assert_eq!(window.keys(), [Keys::Terminal(2)]);
+
+    // The tab that goes away is the one with the keys. The other one stays
+    // on screen, alone, with the keys.
+    window.ask(Message::CloseActive);
+    assert_eq!(window.app.active, Some(1));
+    assert_eq!(window.on_screen(), [1]);
+    assert!(window.app.splits.group_of(1).is_none());
+    assert_eq!(window.keys(), [Keys::Terminal(1)]);
+}
+
+#[test]
+fn a_tab_in_a_split_is_seen_when_the_split_is_on_screen() {
+    let mut window = Window::with_tabs(&["um", "outra"]);
+    window.ask(Message::Split {
+        tab: None,
+        side: Side::Right,
+    });
+    let output = |window: &mut Window, id| {
+        let wakeup =
+            iced_term::BackendCommand::ProcessAlacrittyEvent(iced_term::AlacrittyEvent::Wakeup);
+        window.ask(Message::Terminal(iced_term::Event::BackendCall(id, wakeup)));
+    };
+
+    // Tab 3 has the keys. Tab 1 is beside it, so its output is seen.
+    output(&mut window, 1);
+    assert!(!window.app.tabs[&1].unread);
+
+    window.ask(Message::Select(2));
+    output(&mut window, 1);
+    output(&mut window, 3);
+    assert!(window.app.tabs[&1].unread && window.app.tabs[&3].unread);
+
+    // The split comes back on screen: both are seen.
+    window.ask(Message::Select(1));
+    assert!(!window.app.tabs[&1].unread && !window.app.tabs[&3].unread);
+}
+
+#[test]
+fn a_tab_from_the_lk_command_joins_its_parent_and_takes_no_keys() {
+    let mut window = Window::with_tabs(&["um"]);
+    let child = window.open(Some(1), "filha");
+    window.app.splits.dock(child, 1, Side::Below);
+    let task = window.app.focus_active();
+    window.run(task);
+    window.settle();
+
+    assert_eq!(window.on_screen(), [1, 2]);
+    assert_eq!(window.app.active, Some(1));
+    assert_eq!(window.keys(), [Keys::Terminal(1)]);
+}
+
+#[test]
+fn escape_leaves_the_rename_and_the_move() {
+    let escape = Event::Keyboard(keyboard::Event::KeyPressed {
+        key: Key::Named(Named::Escape),
+        modified_key: Key::Named(Named::Escape),
+        physical_key: keyboard::key::Physical::Unidentified(
+            keyboard::key::NativeCode::Unidentified,
+        ),
+        location: keyboard::Location::Standard,
+        modifiers: keyboard::Modifiers::empty(),
+        text: None,
+        repeat: false,
+    });
+    let message = cancel_events(escape, event::Status::Ignored, window::Id::unique());
+    assert!(matches!(message, Some(Message::Cancel)));
+
+    let mut window = Window::with_tabs(&["um", "dois"]);
+    window.ask(Message::Move(Some(2)));
+    window.ask(Message::Cancel);
+    assert_eq!(window.app.moving, None);
+    assert_eq!(window.tree(), [(1, 0), (2, 0)]);
+    assert_eq!(window.keys(), [Keys::Terminal(1)]);
+
+    window.ask(Message::Rename(None));
+    window.ask(Message::RenameInput("outro".to_string()));
+    window.ask(Message::Cancel);
+    assert_eq!(window.title(1), "um");
+    assert_eq!(window.keys(), [Keys::Terminal(1)]);
+}

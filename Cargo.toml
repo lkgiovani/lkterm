@@ -71,3 +71,7 @@ opt-level = 2
 lto = "thin"
 codegen-units = 1
 strip = true
+
+[dev-dependencies]
+# Shows the window without a screen and presses on it. See src/app/tests.rs.
+iced_test = "0.14"

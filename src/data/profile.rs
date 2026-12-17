@@ -33,6 +33,19 @@ enum Kind {
 }
 
 impl Profile {
+    /// A profile that runs a program of this system, for tests of other
+    /// modules.
+    #[cfg(test)]
+    pub fn native(name: &str, program: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            kind: Kind::Native {
+                program: program.to_string(),
+                args: Vec::new(),
+            },
+        }
+    }
+
     /// A profile of a Linux distribution, for tests of other modules.
     #[cfg(test)]
     pub fn wsl(distro: &str) -> Self {
