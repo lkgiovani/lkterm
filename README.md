@@ -32,11 +32,11 @@
 |---|---|
 | **Abas em árvore** | Uma aba abre abas filhas, e as filhas também. A barra mostra a árvore e o estado de cada aba: rodando, com saída nova, terminou bem ou terminou com erro. |
 | **Tela dividida** | Uma aba divide a tela com uma filha nova, ao lado ou abaixo. Uma aba que já existe também entra na divisão. O mouse muda o tamanho de cada parte. |
-| **Mover e renomear** | Uma aba filha vira aba principal, e uma aba principal vira filha de outra. O título de cada aba é seu para mudar. |
+| **Mover e renomear** | Arraste uma aba para outro lugar da árvore: filha de outra aba, antes ou depois dela. Uma aba filha vira aba principal, e uma aba principal vira filha. O título de cada aba é seu para mudar. |
 | **Comando `lk`** | Um programa dentro de uma aba cria, lê, espera e fecha outras abas. Assim um agente, como o Claude Code, roda tarefas em abas filhas e lê o resultado. |
 | **Claude em abas filhas** | `lk claude "tarefa"` abre um Claude Code novo em uma aba filha. `lk ask` conversa com ele e devolve só a resposta, para gastar poucos tokens. Um arquivo dá nome às contas. |
 | **Perfis** | PowerShell e cada distribuição Linux do WSL. Cada perfil tem um número e um atalho. |
-| **Menu do botão direito** | No terminal: copiar, colar, dividir, renomear e fechar. Na barra: nova aba, nova filha, dividir, renomear, mover e fechar a aba clicada. |
+| **Menu do botão direito** | No terminal: copiar, colar, dividir, renomear e fechar. Na barra: nova aba, nova filha, dividir, renomear, mover, subir, descer e fechar a aba clicada. |
 | **Zoom e barra ajustável** | `Ctrl` `+` e `Ctrl` `-` mudam o tamanho de tudo. O mouse muda a largura da barra. O lkterm guarda os dois valores. |
 | **Imagem no Claude Code** | `Alt+V` vai para o programa da aba. O Claude Code cola a imagem copiada com ela. |
 | **Atualização** | A página de configurações procura a versão nova, confere o SHA-256 do instalador e instala. As janelas abertas não fecham. |
@@ -95,7 +95,8 @@ A barra à esquerda mostra a árvore. Cada linha tem o estado, o número e o tí
 | `Ctrl+Shift+E` | Divide a tela: uma filha nova à direita da aba atual. |
 | `Ctrl+Shift+O` | Divide a tela: uma filha nova abaixo da aba atual. |
 | `Ctrl+Shift+R` | Renomeia a aba atual. |
-| `Ctrl+Shift+M` | Move a aba atual para outro lugar da árvore. |
+| `Ctrl+Shift+M` | Move a aba atual para baixo de outra aba. |
+| `Ctrl+Shift+PgUp` / `Ctrl+Shift+PgDn` | Sobe / desce a aba atual entre as irmãs. |
 
 O botão `×` no topo da barra fecha a aba atual e as filhas.
 A janela continua aberta quando a última aba fecha. Ela mostra um botão para cada perfil.
@@ -114,7 +115,26 @@ Um título escolhido por você fica. O programa da aba não muda mais o título.
 
 ### Mover uma aba
 
-A aba vai com todas as filhas dela.
+A aba vai com todas as filhas dela. Há três jeitos.
+
+**Arrastar.** Segure o botão esquerdo em uma aba da barra e arraste. A barra marca o lugar
+onde a aba vai ficar:
+
+| Onde você solta | Marca | Resultado |
+| --- | --- | --- |
+| No meio de uma aba | Moldura em volta dela | A aba arrastada vira a última filha dela. |
+| Na borda de cima de uma aba | Linha acima dela | A aba arrastada fica logo antes dela, com a mesma mãe. |
+| Na borda de baixo de uma aba | Linha abaixo dela | A aba arrastada fica logo depois dela. Se ela tem filhas, a aba arrastada vira a primeira filha. |
+
+- Para levar uma filha ao nível de cima, solte na borda de uma aba principal.
+- Uma aba não entra no próprio ramo: sobre ela e sobre as filhas dela não aparece marca.
+- `Esc` cancela. Soltar fora das abas também não muda nada.
+- Um clique sem arrastar continua selecionando a aba.
+
+**Subir e descer.** `Ctrl+Shift+PgUp` e `Ctrl+Shift+PgDn`, ou os itens Mover para cima e
+Mover para baixo do menu, trocam a aba de lugar com a irmã vizinha.
+
+**Escolher a mãe.**
 
 1. Aperte `Ctrl+Shift+M`, ou escolha Mover para outra aba… no menu da aba.
 2. Clique na aba que vai ser a mãe. A aba movida vira a última filha dela.
@@ -123,8 +143,8 @@ Enquanto você escolhe, a barra mostra dois botões. O botão "aba principal" le
 o nível de cima. O botão "cancelar" e a tecla `Esc` não mudam nada.
 O item Tornar aba principal do menu faz o mesmo que o botão, em um passo.
 
-Uma mãe pode ir para baixo de uma filha dela. A filha escolhida toma o lugar da mãe,
-e a mãe vira filha dela. As outras filhas continuam com a mãe.
+Por este caminho, uma mãe pode ir para baixo de uma filha dela. A filha escolhida toma o
+lugar da mãe, e a mãe vira filha dela. As outras filhas continuam com a mãe.
 
 ## Tela dividida
 
@@ -210,6 +230,7 @@ Em uma aba da barra:
 | Renomear aba | Abre o campo do título. |
 | Mover para outra aba… | Depois, clique na aba que vai ser a mãe. |
 | Tornar aba principal | Leva a aba para o nível de cima. Fica cinza em uma aba que já está lá. |
+| Mover para cima / Mover para baixo | Troca a aba de lugar com a irmã vizinha. Fica cinza na ponta. |
 | Fechar aba | Fecha a aba clicada e todas as filhas. |
 
 A aba clicada não precisa ser a aba atual. Ela fica destacada enquanto o menu está aberto.
@@ -273,7 +294,7 @@ lk read ID [--lines N | --all]
 lk send ID [--enter] texto
 lk wait ID [--idle SEGUNDOS] [--timeout SEGUNDOS]
 lk close ID
-lk move ID (--parent ID | --root)
+lk move ID (--parent ID | --root | --before ID | --after ID)
 lk focus ID
 lk title TITULO [--id ID]
 lk id
@@ -294,7 +315,8 @@ lk id
 - `wait` espera o programa da aba terminar. Com `--idle`, ele também para quando a aba
   fica esse tempo sem imprimir. Com `--timeout`, ele desiste e sai com código 124.
 - `close` fecha a aba e todas as filhas.
-- `move` leva a aba, com as filhas dela, para baixo de `--parent`. Com `--root`, para o nível de cima.
+- `move` leva a aba, com as filhas dela, para outro lugar da árvore: última filha de `--parent`,
+  fim do nível de cima com `--root`, ou logo antes ou depois de outra aba com `--before` e `--after`.
 
 Exemplo, um pai que roda duas tarefas e lê o resultado:
 
@@ -522,6 +544,7 @@ src/                  a janela (binário lkterm)
     settings.rs       página de configurações
   widget/             widgets que o iced não tem
     context_area.rs   área que informa onde o botão direito foi apertado
+    drag_area.rs      área que o usuário arrasta, e a marca do lugar de soltar
   theme.rs            cores e fonte
 crates/               pacotes próprios; a pasta tem o nome do pacote
   lk/                 o comando lk
