@@ -33,6 +33,8 @@ use crate::data::launch::Launch;
 const WINDOW: Size = Size::new(1000.0, 600.0);
 /// A window that is still has nothing more to say after this many frames.
 const FRAMES: usize = 20;
+/// The space above and below the title in a line of the tree.
+const LINE_PADDING: f32 = 5.0;
 
 /// Who gets a key that the user presses.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -82,6 +84,7 @@ impl Window {
                 splits: Splits::default(),
                 rename: None,
                 moving: None,
+                drag: None,
             },
             size: WINDOW,
             renderer,
@@ -243,6 +246,52 @@ impl Window {
     fn right_click(&mut self, text: &str) {
         let point = self.place_of(text);
         self.press_at(point, mouse::Button::Right);
+    }
+
+    /// A point of the line of a tab in the tree. `part` goes from 0 at the
+    /// top of the line to 1 at its bottom.
+    fn in_line(&mut self, title: &str, part: f32) -> Point {
+        let text = self
+            .find(title)
+            .unwrap_or_else(|| panic!("'{title}' is not on screen"))
+            .bounds();
+        let top = text.y - LINE_PADDING;
+        let height = text.height + 2.0 * LINE_PADDING;
+
+        Point::new(text.center_x(), top + height * part)
+    }
+
+    /// Presses on the line of a tab and moves the mouse until a drag
+    /// starts.
+    fn grab(&mut self, title: &str) {
+        let start = self.place_of(title);
+        self.point_at(start);
+        self.step(vec![Event::Mouse(mouse::Event::ButtonPressed(
+            mouse::Button::Left,
+        ))]);
+        self.point_at(Point::new(start.x, start.y + 4.0));
+        self.point_at(Point::new(start.x, start.y + 10.0));
+    }
+
+    /// Lets the left button go.
+    fn let_go(&mut self) {
+        self.step(vec![Event::Mouse(mouse::Event::ButtonReleased(
+            mouse::Button::Left,
+        ))]);
+    }
+
+    /// Drags the line of a tab to a part of the line of another tab, and
+    /// lets go there.
+    fn drag(&mut self, title: &str, onto: &str, part: f32) {
+        self.grab(title);
+        let place = self.in_line(onto, part);
+        self.point_at(place);
+        self.let_go();
+    }
+
+    /// The tab under the mouse during a drag, and the part of it.
+    fn drop_place(&self) -> Option<(NodeId, Zone)> {
+        self.app.drag.as_ref().and_then(|drag| drag.over)
     }
 
     /// Presses a key and lets it go.
@@ -808,6 +857,158 @@ fn escape_leaves_the_rename_and_the_move() {
     window.ask(Message::Cancel);
     assert_eq!(window.title(1), "um");
     assert_eq!(window.keys(), [Keys::Terminal(1)]);
+}
+
+#[test]
+fn a_dragged_tab_goes_where_the_user_lets_go() {
+    let mut window = Window::with_tabs(&["um", "dois", "três"]);
+
+    // The middle of a tab: the dragged tab becomes its last child.
+    window.drag("três", "um", 0.5);
+    assert_eq!(window.tree(), [(1, 0), (3, 1), (2, 0)]);
+    // The drag selected no tab, and the keys are back in the terminal.
+    assert!(window.app.drag.is_none());
+    assert_eq!(window.app.active, Some(1));
+    assert_eq!(window.keys(), [Keys::Terminal(1)]);
+
+    // The top edge: right before that tab.
+    window.drag("dois", "um", 0.1);
+    assert_eq!(window.tree(), [(2, 0), (1, 0), (3, 1)]);
+
+    // The bottom edge of a tab without children: right after it.
+    window.drag("dois", "três", 0.9);
+    assert_eq!(window.tree(), [(1, 0), (3, 1), (2, 1)]);
+
+    // The bottom edge of a tab with children: its first child.
+    window.drag("dois", "um", 0.9);
+    assert_eq!(window.tree(), [(1, 0), (2, 1), (3, 1)]);
+
+    // A child goes to the top level beside a tab of the top level.
+    window.drag("três", "um", 0.1);
+    assert_eq!(window.tree(), [(3, 0), (1, 0), (2, 1)]);
+}
+
+#[test]
+fn the_tree_follows_the_mouse_during_a_drag() {
+    let mut window = Window::with_tabs(&["um", "dois", "três"]);
+
+    window.grab("três");
+    assert_eq!(window.app.drag.as_ref().map(|drag| drag.tab), Some(3));
+    // The dragged tab is not a place for itself.
+    assert_eq!(window.drop_place(), None);
+    // No program gets a key during a drag.
+    assert_eq!(window.keys(), []);
+
+    let middle = window.in_line("um", 0.5);
+    window.point_at(middle);
+    assert_eq!(window.drop_place(), Some((1, Zone::Inside)));
+    window.picture("drag-inside");
+
+    // From a tab to the tab above it, and to the tab below it.
+    let edge = window.in_line("dois", 0.1);
+    window.point_at(edge);
+    assert_eq!(window.drop_place(), Some((2, Zone::Above)));
+    window.picture("drag-above");
+    let edge = window.in_line("um", 0.9);
+    window.point_at(edge);
+    assert_eq!(window.drop_place(), Some((1, Zone::Below)));
+
+    // The mouse leaves the tree. A drop there moves nothing.
+    window.point_at(window.in_terminal(0.5, 0.5));
+    assert_eq!(window.drop_place(), None);
+    window.let_go();
+    assert!(window.app.drag.is_none());
+    assert_eq!(window.tree(), [(1, 0), (2, 0), (3, 0)]);
+    assert_eq!(window.keys(), [Keys::Terminal(1)]);
+}
+
+#[test]
+fn a_tab_is_not_dragged_into_its_own_branch() {
+    let mut window = Window::with_tabs(&["um", "outra"]);
+    let child = window.open(Some(1), "dois");
+    window.open(Some(child), "três");
+
+    for part in [0.1, 0.5, 0.9] {
+        window.grab("um");
+        let place = window.in_line("três", part);
+        window.point_at(place);
+        assert_eq!(window.drop_place(), None);
+        window.let_go();
+    }
+
+    assert_eq!(window.tree(), [(1, 0), (3, 1), (4, 2), (2, 0)]);
+}
+
+#[test]
+fn a_short_move_of_the_mouse_is_a_click() {
+    let mut window = Window::with_tabs(&["um", "dois"]);
+
+    let start = window.place_of("dois");
+    window.point_at(start);
+    window.step(vec![Event::Mouse(mouse::Event::ButtonPressed(
+        mouse::Button::Left,
+    ))]);
+    window.point_at(Point::new(start.x + 2.0, start.y + 3.0));
+    assert!(window.app.drag.is_none());
+    window.let_go();
+
+    assert_eq!(window.app.active, Some(2));
+    assert_eq!(window.tree(), [(1, 0), (2, 0)]);
+    assert_eq!(window.keys(), [Keys::Terminal(2)]);
+}
+
+#[test]
+fn escape_ends_a_drag() {
+    let escape = Event::Keyboard(keyboard::Event::KeyPressed {
+        key: Key::Named(Named::Escape),
+        modified_key: Key::Named(Named::Escape),
+        physical_key: keyboard::key::Physical::Unidentified(
+            keyboard::key::NativeCode::Unidentified,
+        ),
+        location: keyboard::Location::Standard,
+        modifiers: keyboard::Modifiers::empty(),
+        text: None,
+        repeat: false,
+    });
+    let message = drag_events(escape, event::Status::Ignored, window::Id::unique());
+    assert!(matches!(message, Some(Message::Cancel)));
+    // The same when the user goes to another window with the button down.
+    let unfocused = Event::Window(window::Event::Unfocused);
+    let message = drag_events(unfocused, event::Status::Ignored, window::Id::unique());
+    assert!(matches!(message, Some(Message::Cancel)));
+
+    let mut window = Window::with_tabs(&["um", "dois"]);
+    window.grab("dois");
+    let place = window.in_line("um", 0.5);
+    window.point_at(place);
+    assert_eq!(window.drop_place(), Some((1, Zone::Inside)));
+
+    window.ask(Message::Cancel);
+    assert!(window.app.drag.is_none());
+    window.let_go();
+
+    assert_eq!(window.tree(), [(1, 0), (2, 0)]);
+    assert_eq!(window.app.active, Some(1));
+    assert_eq!(window.keys(), [Keys::Terminal(1)]);
+}
+
+#[test]
+fn a_tab_goes_up_and_down_among_its_siblings() {
+    let mut window = Window::with_tabs(&["um", "dois", "três"]);
+
+    window.right_click("três");
+    window.click("Mover para cima");
+    assert_eq!(window.tree(), [(1, 0), (3, 0), (2, 0)]);
+
+    // The shortcut is for the tab on screen.
+    window.ask(Message::Shift { tab: None, step: 1 });
+    assert_eq!(window.tree(), [(3, 0), (1, 0), (2, 0)]);
+    assert_eq!(window.keys(), [Keys::Terminal(1)]);
+
+    // The first tab does not go up: the item is there, but it does nothing.
+    window.right_click("três");
+    window.click("Mover para cima");
+    assert_eq!(window.tree(), [(3, 0), (1, 0), (2, 0)]);
 }
 
 #[test]

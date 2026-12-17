@@ -33,9 +33,10 @@ use crate::data::split::{Group, Side, Splits};
 use crate::data::tree::{NodeId, Tree};
 use crate::theme::ui;
 use crate::view::menu::{self, Menu, Target};
-use crate::view::sidebar::{self, Entry};
+use crate::view::sidebar::{self, DropMark, Entry};
 use crate::view::welcome;
 use crate::view::{self};
+use crate::widget::drag_area::Zone;
 use remote::Call;
 use settings::Settings;
 use tab::Tab;
@@ -105,7 +106,23 @@ pub enum Message {
         tab: NodeId,
         parent: Option<NodeId>,
     },
-    /// Leave the field for the title, or the move of a tab.
+    /// Move a tab by `step` places among the tabs with the same parent. A
+    /// negative step is up. `None`: the tab on screen.
+    Shift {
+        tab: Option<NodeId>,
+        step: isize,
+    },
+    /// The user started to drag a tab of the tree.
+    DragStart(NodeId),
+    /// During a drag, the mouse is over this part of a tab. `None`: the
+    /// mouse left the tab.
+    DragOver {
+        tab: NodeId,
+        zone: Option<Zone>,
+    },
+    /// The user let go of the dragged tab.
+    DragEnd,
+    /// Leave the field for the title, the move of a tab, or a drag.
     Cancel,
     /// The user pressed the right mouse button on the tab tree: on a tab,
     /// or beside the tabs.
@@ -157,6 +174,16 @@ pub struct App {
     rename: Option<Rename>,
     /// The tab that gets another parent: the next tab the user presses.
     moving: Option<NodeId>,
+    /// The tab that the user drags in the tree.
+    drag: Option<Drag>,
+}
+
+/// A tab on its way to another place of the tree.
+struct Drag {
+    tab: NodeId,
+    /// The tab under the mouse and the part of it. A drop there has an
+    /// effect.
+    over: Option<(NodeId, Zone)>,
 }
 
 /// A new title for a tab, before the user accepts it.
@@ -185,6 +212,7 @@ impl App {
             splits: Splits::default(),
             rename: None,
             moving: None,
+            drag: None,
         };
         let launch = Launch::from_args().unwrap_or_else(|| app.profiles[0].launch(&[], None));
         let first = app
@@ -249,6 +277,9 @@ impl App {
             if !matches!(message, Message::Select(_)) {
                 self.moving = None;
             }
+            if !matches!(message, Message::DragOver { .. } | Message::DragEnd) {
+                self.drag = None;
+            }
         }
 
         match message {
@@ -307,7 +338,18 @@ impl App {
                 Task::none()
             }
             Message::MoveTo { tab, parent } => self.move_to(tab, parent),
-            // The update above closed the field or ended the move.
+            Message::Shift { tab, step } => self.shift(tab.or(self.active), step),
+            Message::DragStart(tab) => {
+                self.drag = self.tree.contains(tab).then_some(Drag { tab, over: None });
+                Task::none()
+            }
+            Message::DragOver { tab, zone } => {
+                self.drag_over(tab, zone);
+                Task::none()
+            }
+            Message::DragEnd => self.drag_end(),
+            // The update above closed the field, or ended the move or the
+            // drag.
             Message::Cancel => self.focus_active(),
             Message::TreeMenu { tab, position } => {
                 self.open_tree_menu(tab, position);
@@ -373,6 +415,8 @@ impl App {
             .active
             .map(|id| self.splits.shown_with(id))
             .unwrap_or_default();
+        let dragged = self.drag.as_ref().map(|drag| drag.tab);
+        let drop = self.drag.as_ref().and_then(|drag| drag.over);
         let entries = self
             .tree
             .flatten()
@@ -381,6 +425,15 @@ impl App {
                 let tab = self.tabs.get(&id)?;
                 let active = self.active == Some(id);
                 let rename = self.rename.as_ref().filter(|rename| rename.id == id);
+                let drop = drop
+                    .filter(|&(over, _)| over == id)
+                    .map(|(_, zone)| DropMark {
+                        zone,
+                        // Right below a tab with children is the place of
+                        // its first child.
+                        depth: depth
+                            + usize::from(zone == Zone::Below && self.tree.has_children(id)),
+                    });
 
                 Some(Entry {
                     id,
@@ -391,15 +444,18 @@ impl App {
                     shown: !active && on_screen.contains(&id),
                     targeted: menu_tab == Some(id),
                     rename: rename.map(|rename| rename.title.clone()),
-                    moving: self.moving == Some(id),
+                    moving: self.moving == Some(id) || dragged == Some(id),
+                    drop,
                 })
             })
             .collect();
 
-        // The edge of the tree, the menu, the field for a title and the
-        // move of a tab own the mouse and the keys while they are in use.
+        // The edge of the tree, the menu, the field for a title, the move
+        // of a tab and a drag own the mouse and the keys while they are in
+        // use.
         let modal = self.rename.is_some() || self.moving.is_some();
-        let inert = self.sidebar_drag.is_some() || self.menu.is_some() || modal;
+        let inert =
+            self.sidebar_drag.is_some() || self.menu.is_some() || modal || self.drag.is_some();
         let shown = if self.settings.open {
             None
         } else {
@@ -439,6 +495,7 @@ impl App {
             self.sidebar_drag.is_some(),
             self.settings.open,
             self.moving,
+            dragged,
         );
 
         let mut layers = stack![terminal, sidebar];
@@ -467,6 +524,8 @@ impl App {
         }
         if self.menu.is_some() {
             events.push(event::listen_with(menu_events));
+        } else if self.drag.is_some() {
+            events.push(event::listen_with(drag_events));
         } else if self.rename.is_some() || self.moving.is_some() {
             events.push(event::listen_with(cancel_events));
         } else if self.settings.open {
@@ -544,6 +603,8 @@ impl App {
                 has_children: self.tree.has_children(id),
                 has_parent: self.tree.parent(id).is_some(),
                 in_split: self.splits.group_of(id).is_some(),
+                can_go_up: self.tree.can_shift(id, -1),
+                can_go_down: self.tree.can_shift(id, 1),
             },
             _ => Target::Tree,
         };
@@ -603,6 +664,19 @@ fn cancel_events(
             key: Key::Named(Named::Escape),
             ..
         }) => Some(Message::Cancel),
+        _ => None,
+    }
+}
+
+/// What ends a drag without a drop: the Escape key, and a change to
+/// another window. The window can miss the end of the press then.
+fn drag_events(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
+    match event {
+        iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: Key::Named(Named::Escape),
+            ..
+        })
+        | iced::Event::Window(window::Event::Unfocused) => Some(Message::Cancel),
         _ => None,
     }
 }

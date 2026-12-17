@@ -5,10 +5,11 @@ use iced::Task;
 use iced::widget::{operation, pane_grid};
 use iced_term::TerminalView;
 
-use super::{App, Message, Rename};
+use super::{App, Drag, Message, Rename};
 use crate::data::split::Side;
 use crate::data::tree::NodeId;
 use crate::view::sidebar;
+use crate::widget::drag_area::Zone;
 
 impl App {
     /// True when the tab is on screen: it is the selected one, or it shares
@@ -154,6 +155,54 @@ impl App {
     /// after it.
     pub(super) fn move_beside(&mut self, tab: NodeId, other: NodeId, after: bool) -> Task<Message> {
         self.tree.move_beside(tab, other, after);
+
+        self.focus_active()
+    }
+
+    /// Moves `tab` by `step` places among the tabs with the same parent.
+    pub(super) fn shift(&mut self, tab: Option<NodeId>, step: isize) -> Task<Message> {
+        if let Some(tab) = tab {
+            self.tree.shift(tab, step);
+        }
+
+        self.focus_active()
+    }
+
+    /// During a drag, the mouse is over a part of the tab `over`, or it
+    /// left that tab.
+    pub(super) fn drag_over(&mut self, over: NodeId, zone: Option<Zone>) {
+        let Some(drag) = &mut self.drag else {
+            return;
+        };
+
+        match zone {
+            // A tab does not go into its own branch.
+            Some(_) if self.tree.is_inside(over, drag.tab) => drag.over = None,
+            Some(zone) => drag.over = Some((over, zone)),
+            // The mouse can be over another tab already. That tab told so
+            // before this one, when it is higher in the tree.
+            None if drag.over.is_some_and(|(tab, _)| tab == over) => drag.over = None,
+            None => {}
+        }
+    }
+
+    /// The user let go of the dragged tab. It goes to the place under the
+    /// mouse. Without a place, nothing moves.
+    pub(super) fn drag_end(&mut self) -> Task<Message> {
+        if let Some(Drag {
+            tab,
+            over: Some((other, zone)),
+        }) = self.drag.take()
+        {
+            match zone {
+                Zone::Above => self.tree.move_beside(tab, other, false),
+                Zone::Inside => self.tree.move_to(tab, Some(other)),
+                // Right below a tab with children is the place of its
+                // first child.
+                Zone::Below if self.tree.has_children(other) => self.tree.move_first(tab, other),
+                Zone::Below => self.tree.move_beside(tab, other, true),
+            };
+        }
 
         self.focus_active()
     }

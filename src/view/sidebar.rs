@@ -13,12 +13,15 @@ use crate::data::profile::Profile;
 use crate::data::tree::NodeId;
 use crate::theme::ui;
 use crate::widget::context_area::context_area;
+use crate::widget::drag_area::{Zone, drag_area};
 
 /// Width of the edge that the user drags to resize the tree. One pixel of
 /// it is the visible line. The rest is the gap before the terminal.
 pub const EDGE: f32 = 6.0;
 /// Horizontal space for each level of the tree.
 const INDENT: f32 = 14.0;
+/// Space between the side of the tree and the content of a line.
+const SIDE: f32 = 8.0;
 /// The shortcut Ctrl+Shift+<digit> exists for this number of profiles.
 pub const PROFILE_SHORTCUTS: usize = 9;
 
@@ -37,6 +40,19 @@ pub struct Entry {
     pub rename: Option<String>,
     /// The user moves this tab to another place of the tree.
     pub moving: bool,
+    /// The tab that the user drags would go to this place.
+    pub drop: Option<DropMark>,
+}
+
+/// The place where a dragged tab would go, shown on the line under the
+/// mouse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DropMark {
+    /// The middle: the dragged tab becomes a child of this tab. An edge: it
+    /// goes above or below this line.
+    pub zone: Zone,
+    /// The level of the tree where the dragged tab would be.
+    pub depth: usize,
 }
 
 /// The field where the user types the title of a tab.
@@ -58,7 +74,8 @@ pub enum Marker {
 }
 
 /// `width` is the width of the tree. `resizing` is true while the user drags
-/// its edge. `moving` is the tab that the user moves to another place.
+/// its edge. `moving` is the tab that the user moves to another place with
+/// two presses. `dragged` is the tab that the user drags.
 ///
 /// The tree is a layer over the terminal. During a drag it is wider or
 /// narrower than the space the terminal left for it.
@@ -69,6 +86,7 @@ pub fn view<'a>(
     resizing: bool,
     settings_open: bool,
     moving: Option<NodeId>,
+    dragged: Option<NodeId>,
 ) -> Element<'a, Message> {
     let header = row![
         label("abas"),
@@ -83,7 +101,7 @@ pub fn view<'a>(
     .align_y(Alignment::Center)
     .padding([6, 8]);
 
-    let tabs = column(entries.into_iter().map(item)).spacing(1);
+    let tabs = column(entries.into_iter().map(|entry| item(entry, dragged))).spacing(1);
 
     let launchers = profiles
         .iter()
@@ -127,7 +145,7 @@ pub fn view<'a>(
     opaque(row![panel, edge])
 }
 
-fn item<'a>(entry: Entry) -> Element<'a, Message> {
+fn item<'a>(entry: Entry, dragged: Option<NodeId>) -> Element<'a, Message> {
     let (symbol, color) = match entry.marker {
         Marker::Running if entry.active => ("●", ui::ACCENT),
         Marker::Running => ("●", ui::PURPLE),
@@ -136,6 +154,7 @@ fn item<'a>(entry: Entry) -> Element<'a, Message> {
         Marker::Failed => ("✗", ui::RED),
     };
     let id = entry.id;
+    let renaming = entry.rename.is_some();
     let look = Look {
         active: entry.active,
         // A tab that is on screen, or that has the menu, looks like a tab
@@ -164,7 +183,7 @@ fn item<'a>(entry: Entry) -> Element<'a, Message> {
 
             container(start.push(field))
                 .width(Length::Fill)
-                .padding([3, 8])
+                .padding([3.0, SIDE])
                 .style(|_| container::Style::default().background(ui::HOVER))
                 .into()
         }
@@ -173,13 +192,31 @@ fn item<'a>(entry: Entry) -> Element<'a, Message> {
 
             button(content)
                 .width(Length::Fill)
-                .padding([5, 8])
+                .padding([5.0, SIDE])
                 .clip(true)
                 .style(move |_, status| item_style(look, status))
                 .on_press(Message::Select(id))
                 .into()
         }
     };
+
+    // A press on the line and a move of the mouse start a drag. During a
+    // drag, each line tells when the mouse is over it, and the dragged
+    // line tells when the user lets go.
+    let mut line = drag_area(line);
+    if !renaming {
+        line = line.on_grab(Message::DragStart(id));
+    }
+    if dragged.is_some() {
+        line = line.on_over(move |zone| Message::DragOver { tab: id, zone });
+    }
+    if dragged == Some(id) {
+        line = line.on_drop(Message::DragEnd);
+    }
+    if let Some(drop) = entry.drop {
+        let inset = SIDE + drop.depth as f32 * INDENT;
+        line = line.mark(drop.zone, inset, ui::ACCENT);
+    }
 
     context_area(line, move |position| Message::TreeMenu {
         tab: Some(id),

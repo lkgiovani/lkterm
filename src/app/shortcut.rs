@@ -35,7 +35,7 @@ const DIGITS: [key::Code; PROFILE_SHORTCUTS] = [
 
 /// The tab shortcuts with a letter or an arrow: a key, pressed with
 /// Ctrl+Shift, and what it does.
-fn shortcuts() -> [(InputKind, Message); 9] {
+fn shortcuts() -> [(InputKind, Message); 11] {
     let letter = |letter: &str| InputKind::Char(letter.to_string());
     let new = |child| Message::New {
         profile: None,
@@ -43,6 +43,8 @@ fn shortcuts() -> [(InputKind, Message); 9] {
     };
     // A new child of the tab on screen, beside it or below it.
     let split = |side| Message::Split { tab: None, side };
+    // The tab on screen, up or down among the tabs with the same parent.
+    let shift = |step| Message::Shift { tab: None, step };
 
     [
         (letter("t"), new(false)),
@@ -54,6 +56,8 @@ fn shortcuts() -> [(InputKind, Message); 9] {
         (letter("m"), Message::Move(None)),
         (InputKind::KeyCode(Named::ArrowDown), Message::SelectNext),
         (InputKind::KeyCode(Named::ArrowUp), Message::SelectPrevious),
+        (InputKind::KeyCode(Named::PageDown), shift(1)),
+        (InputKind::KeyCode(Named::PageUp), shift(-1)),
     ]
 }
 
@@ -227,6 +231,17 @@ mod tests {
         assert!(matches!(
             press(Key::Character("M".into()), SHORTCUT_MODIFIERS),
             Some(Message::Move(None))
+        ));
+        assert!(matches!(
+            press(Key::Named(Named::PageUp), SHORTCUT_MODIFIERS),
+            Some(Message::Shift {
+                tab: None,
+                step: -1
+            })
+        ));
+        assert!(matches!(
+            press(Key::Named(Named::PageDown), SHORTCUT_MODIFIERS),
+            Some(Message::Shift { tab: None, step: 1 })
         ));
         assert!(press(t(), Modifiers::CTRL).is_none());
         assert!(press(t(), Modifiers::SHIFT).is_none());

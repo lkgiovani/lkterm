@@ -52,6 +52,10 @@ pub enum Target {
         has_parent: bool,
         /// The tab shares the screen with other tabs.
         in_split: bool,
+        /// A tab with the same parent is above this one in the tree.
+        can_go_up: bool,
+        /// A tab with the same parent is below this one in the tree.
+        can_go_down: bool,
     },
     /// The tree, beside the tabs: new tabs.
     Tree,
@@ -112,7 +116,13 @@ fn lines(menu: &Menu, profiles: &[Profile]) -> Vec<Line> {
             has_children,
             has_parent,
             in_split,
+            can_go_up,
+            can_go_down,
         } => {
+            let shift = |step| Message::Shift {
+                tab: Some(id),
+                step,
+            };
             let children = profiles.iter().enumerate().map(|(profile, each)| {
                 let message = Message::NewChild {
                     parent: id,
@@ -158,6 +168,16 @@ fn lines(menu: &Menu, profiles: &[Profile]) -> Vec<Line> {
                 "Tornar aba principal",
                 "",
                 has_parent.then_some(to_top_level),
+            ));
+            lines.push(item(
+                "Mover para cima",
+                shortcut("Ctrl+Shift+PgUp"),
+                can_go_up.then_some(shift(-1)),
+            ));
+            lines.push(item(
+                "Mover para baixo",
+                shortcut("Ctrl+Shift+PgDn"),
+                can_go_down.then_some(shift(1)),
             ));
             lines.push(Line::Separator);
             lines.push(item(
@@ -406,7 +426,8 @@ mod tests {
         );
     }
 
-    /// The menu of tab 7, which is not on screen.
+    /// The menu of tab 7, which is not on screen. It is the last of the
+    /// tabs with its parent.
     fn other_tab(has_parent: bool, in_split: bool) -> Target {
         Target::Tab {
             id: 7,
@@ -414,6 +435,8 @@ mod tests {
             has_children: false,
             has_parent,
             in_split,
+            can_go_up: true,
+            can_go_down: false,
         }
     }
 
@@ -433,6 +456,8 @@ mod tests {
                 "Renomear aba",
                 "Mover para outra aba…",
                 "Tornar aba principal",
+                "Mover para cima",
+                "Mover para baixo -",
                 "Fechar aba",
             ]
         );
@@ -488,6 +513,8 @@ mod tests {
                 "Renomear aba",
                 "Mover para outra aba…",
                 "Tornar aba principal -",
+                "Mover para cima",
+                "Mover para baixo -",
                 "Fechar aba",
             ]
         );
@@ -501,6 +528,8 @@ mod tests {
             has_children: false,
             has_parent: false,
             in_split: false,
+            can_go_up: false,
+            can_go_down: false,
         };
         let lines = lines(&menu(target), &profiles(&["sh"]));
         let shortcuts: Vec<(&str, &str)> = lines
@@ -521,6 +550,8 @@ mod tests {
                 ("Dividir abaixo", "Ctrl+Shift+O"),
                 ("Renomear aba", "Ctrl+Shift+R"),
                 ("Mover para outra aba…", "Ctrl+Shift+M"),
+                ("Mover para cima", "Ctrl+Shift+PgUp"),
+                ("Mover para baixo", "Ctrl+Shift+PgDn"),
                 ("Fechar aba", "Ctrl+Shift+W"),
             ]
         );
@@ -592,6 +623,8 @@ mod tests {
             has_children: true,
             has_parent: false,
             in_split: false,
+            can_go_up: false,
+            can_go_down: false,
         };
         let lines = lines(&menu(target), &profiles(&["sh"]));
 
