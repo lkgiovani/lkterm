@@ -67,13 +67,23 @@ Windows: `iscc /DAppVersion=0.2.0 installer\lkterm.iss`.
 
 ## Página do projeto
 
-A página do projeto fica em `site/`. É um arquivo HTML sem build. O workflow `pages` publica a página no GitHub Pages a cada push em `main` que muda `site/` ou `docs/`. Ele copia as imagens de `docs/` e o ícone para `img/`.
-
-Para ver a página no computador, copie as imagens e abra o arquivo:
+A página do projeto fica em `site/` e roda na Cloudflare, como arquivos estáticos. Ela usa Vite,
+React, TypeScript, Tailwind e framer-motion. A configuração da Cloudflare está em
+`site/wrangler.jsonc`.
 
 ```
-mkdir -p /tmp/site/img && cp site/index.html /tmp/site/ && cp docs/*.png assets/icon.png /tmp/site/img/
+cd site
+npm install
+npm run dev       # abre em http://localhost:5173/
+npm run build     # grava em site/dist
+npm run preview   # compila e roda como na Cloudflare
+npx wrangler login
+npm run deploy    # compila e envia para a Cloudflare
 ```
+
+O build copia as imagens de `docs/` e o ícone para `site/public/img`. Assim a página e o README
+mostram as mesmas imagens. A janela do lkterm no topo da página é desenhada em HTML: as cenas
+ficam em `site/src/data/scenes.ts`.
 
 ## Ícone
 

@@ -17,7 +17,6 @@
 </p>
 
 <p align="center">
-  <a href="https://lkgiovani.github.io/lkterm/"><b>Página do projeto</b></a> ·
   <a href="docs/manual.md"><b>Manual</b></a> ·
   <a href="https://github.com/lkgiovani/lkterm/releases/latest"><b>Download</b></a>
 </p>
@@ -110,7 +109,7 @@ terminal nem a conversa de cada Claude.
 
 - [Manual](docs/manual.md): abas, divisões, workspaces, Claude Code, comando `lk`, perfis e configurações.
 - [Desenvolvimento](docs/desenvolvimento.md): como é feito, como compilar, testar e publicar.
-- [Página do projeto](https://lkgiovani.github.io/lkterm/): o código está em `site/`.
+- Página do projeto: o código está em [`site/`](site), e ela roda na Cloudflare.
 
 ## Licença
 

@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "lkterm",
+  "compatibility_date": "2025-09-27",
+  "observability": {
+    "enabled": true
+  },
+  // Only static files: the build of Vite. An unknown path shows the page.
+  "assets": {
+    "not_found_handling": "single-page-application"
+  }
+}
