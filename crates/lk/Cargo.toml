@@ -9,4 +9,5 @@ publish.workspace = true
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 lkterm_ipc.workspace = true
+serde.workspace = true
 serde_json.workspace = true
