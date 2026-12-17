@@ -1841,7 +1841,7 @@ checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
 
 [[package]]
 name = "lk"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "lkterm_ipc",
@@ -1851,7 +1851,7 @@ dependencies = [
 
 [[package]]
 name = "lkterm"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "embed-resource",
  "iced",
@@ -1870,7 +1870,7 @@ dependencies = [
 
 [[package]]
 name = "lkterm_ipc"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "interprocess",
  "serde",
