@@ -11,6 +11,7 @@ use iced::widget::canvas::Cache;
 use iced::Subscription;
 use std::hash::{Hash, Hasher};
 use std::io::Result;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::sync::mpsc::{self, UnboundedReceiver};
 use tokio::sync::Mutex;
@@ -33,8 +34,13 @@ pub enum Command {
     ProxyToBackend(backend::Command),
 }
 
+/// Each new terminal gets the next number. A new terminal with the id of
+/// an old one then gets its own events.
+static GENERATIONS: AtomicU64 = AtomicU64::new(0);
+
 pub struct Terminal {
     pub id: u64,
+    generation: u64,
     widget_id: iced::widget::Id,
     pub(crate) font: TermFont,
     pub(crate) theme: Theme,
@@ -54,6 +60,7 @@ impl Terminal {
 
         Ok(Self {
             id,
+            generation: GENERATIONS.fetch_add(1, Ordering::Relaxed),
             widget_id: iced::widget::Id::unique(),
             font,
             theme,
@@ -70,6 +77,12 @@ impl Terminal {
 
     pub fn widget_id(&self) -> &iced::widget::Id {
         &self.widget_id
+    }
+
+    /// Ends the program of the terminal. The text stays, and the view
+    /// still shows it. Keys and a new size go nowhere after this.
+    pub fn stop(&mut self) {
+        self.backend.stop();
     }
 
     /// The text of the terminal: scrollback and screen. `max_lines` keeps
@@ -107,6 +120,7 @@ impl Terminal {
     pub fn subscription(&self) -> Subscription<Event> {
         let data = TerminalSubscriptionData {
             id: self.id,
+            generation: self.generation,
             event_receiver: self.backend_event_rx.clone(),
         };
 
@@ -144,12 +158,14 @@ impl Terminal {
 #[derive(Clone)]
 struct TerminalSubscriptionData {
     id: u64,
+    generation: u64,
     event_receiver: Arc<Mutex<UnboundedReceiver<AlacrittyEvent>>>,
 }
 
 impl Hash for TerminalSubscriptionData {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.id.hash(state);
+        self.generation.hash(state);
     }
 }
 

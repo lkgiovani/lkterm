@@ -669,9 +669,17 @@ impl Default for RenderableContent {
     }
 }
 
+impl Backend {
+    /// Stops the loop of the PTY. The loop drops the PTY, and that ends the
+    /// program. The terminal and its text stay.
+    pub fn stop(&mut self) {
+        let _ = self.notifier.0.send(Msg::Shutdown);
+    }
+}
+
 impl Drop for Backend {
     fn drop(&mut self) {
-        let _ = self.notifier.0.send(Msg::Shutdown);
+        self.stop();
     }
 }
 
