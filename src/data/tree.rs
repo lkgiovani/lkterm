@@ -105,7 +105,91 @@ impl Tree {
         true
     }
 
+    /// Puts `id`, with all nodes below it, right before `anchor` or right
+    /// after it, below the parent of `anchor`.
+    ///
+    /// Returns false when nothing changed. A node does not go beside a node
+    /// of its own branch: there is no place for it there.
+    pub fn move_beside(&mut self, id: NodeId, anchor: NodeId, after: bool) -> bool {
+        if !self.contains(id) || !self.contains(anchor) || self.is_inside(anchor, id) {
+            return false;
+        }
+        let parent = self.parent(anchor);
+        let before = self.children(parent).to_vec();
+
+        self.detach(id);
+        let siblings = self.children_mut(parent);
+        let position = siblings
+            .iter()
+            .position(|&sibling| sibling == anchor)
+            .map_or(siblings.len(), |position| position + usize::from(after));
+        siblings.insert(position, id);
+        self.set_parent(id, parent);
+
+        self.children(parent) != before
+    }
+
+    /// Puts `id`, with all nodes below it, below `parent`, before the nodes
+    /// that are already there.
+    ///
+    /// Returns false when nothing changed. A node does not go below a node
+    /// of its own branch here: see [`Tree::move_to`] for that.
+    pub fn move_first(&mut self, id: NodeId, parent: NodeId) -> bool {
+        if !self.contains(id) || !self.contains(parent) || self.is_inside(parent, id) {
+            return false;
+        }
+        if self.children(Some(parent)).first() == Some(&id) {
+            return false;
+        }
+
+        self.detach(id);
+        self.children_mut(Some(parent)).insert(0, id);
+        self.set_parent(id, Some(parent));
+
+        true
+    }
+
+    /// Moves `id` by `step` places among the nodes with the same parent.
+    /// A negative step is toward the first one. Returns false when the
+    /// node is already at that end.
+    pub fn shift(&mut self, id: NodeId, step: isize) -> bool {
+        let Some(target) = self.shifted(id, step) else {
+            return false;
+        };
+        let parent = self.parent(id);
+        let siblings = self.children_mut(parent);
+        siblings.retain(|&sibling| sibling != id);
+        siblings.insert(target, id);
+
+        true
+    }
+
+    /// True when [`Tree::shift`] with this step moves the node.
+    pub fn can_shift(&self, id: NodeId, step: isize) -> bool {
+        self.shifted(id, step).is_some()
+    }
+
+    /// The place of `id` among its siblings after a move by `step`. `None`
+    /// when the node does not move.
+    fn shifted(&self, id: NodeId, step: isize) -> Option<usize> {
+        if !self.contains(id) {
+            return None;
+        }
+        let siblings = self.children(self.parent(id));
+        let position = siblings.iter().position(|&sibling| sibling == id)?;
+        let target = position.saturating_add_signed(step).min(siblings.len() - 1);
+
+        (target != position).then_some(target)
+    }
+
     /// The nodes below `parent`, or the nodes of the top level.
+    fn children(&self, parent: Option<NodeId>) -> &[NodeId] {
+        match parent.and_then(|parent| self.nodes.get(&parent)) {
+            Some(node) => &node.children,
+            None => &self.roots,
+        }
+    }
+
     fn children_mut(&mut self, parent: Option<NodeId>) -> &mut Vec<NodeId> {
         match parent.and_then(|parent| self.nodes.get_mut(&parent)) {
             Some(node) => &mut node.children,
@@ -304,6 +388,75 @@ mod tests {
         assert!(!tree.move_to(2, Some(99)));
         assert!(!tree.move_to(99, None));
         assert_eq!(tree.flatten(), before);
+    }
+
+    #[test]
+    fn a_node_goes_before_or_after_another_node() {
+        // 5 goes between 2 and 3, below 1.
+        let mut tree = sample();
+        assert!(tree.move_beside(5, 3, false));
+        assert_eq!(tree.flatten(), [(1, 0), (2, 1), (4, 2), (5, 1), (3, 1)]);
+        assert_eq!(tree.parent(5), Some(1));
+
+        // 4 leaves its parent and goes after 1, at the top level.
+        assert!(tree.move_beside(4, 1, true));
+        assert_eq!(tree.flatten(), [(1, 0), (2, 1), (5, 1), (3, 1), (4, 0)]);
+        assert_eq!(tree.parent(4), None);
+
+        // The order of two siblings changes.
+        assert!(tree.move_beside(3, 2, false));
+        assert_eq!(tree.flatten(), [(1, 0), (3, 1), (2, 1), (5, 1), (4, 0)]);
+    }
+
+    #[test]
+    fn a_node_that_is_already_there_does_not_move() {
+        let mut tree = sample();
+        assert!(!tree.move_beside(2, 3, false));
+        assert!(!tree.move_beside(3, 2, true));
+        assert!(!tree.move_beside(2, 2, true));
+        assert!(!tree.move_beside(2, 99, true));
+        assert!(!tree.move_beside(99, 2, true));
+        assert!(!tree.move_first(2, 1));
+        assert_eq!(tree.flatten(), sample().flatten());
+    }
+
+    #[test]
+    fn a_node_does_not_go_beside_a_node_of_its_own_branch() {
+        let mut tree = sample();
+        assert!(!tree.move_beside(1, 4, false));
+        assert!(!tree.move_first(1, 2));
+        assert!(!tree.move_first(1, 1));
+        assert_eq!(tree.flatten(), sample().flatten());
+    }
+
+    #[test]
+    fn a_node_becomes_the_first_child() {
+        let mut tree = sample();
+        assert!(tree.move_first(5, 1));
+        assert_eq!(tree.flatten(), [(1, 0), (5, 1), (2, 1), (4, 2), (3, 1)]);
+
+        // A node that is a child already goes to the front.
+        assert!(tree.move_first(3, 1));
+        assert_eq!(tree.flatten(), [(1, 0), (3, 1), (5, 1), (2, 1), (4, 2)]);
+    }
+
+    #[test]
+    fn a_node_moves_among_its_siblings() {
+        let mut tree = sample();
+        assert!(tree.can_shift(2, 1) && !tree.can_shift(2, -1));
+        assert!(tree.shift(2, 1));
+        assert_eq!(tree.flatten(), [(1, 0), (3, 1), (2, 1), (4, 2), (5, 0)]);
+        assert!(!tree.shift(2, 1));
+        assert!(tree.shift(2, -1));
+        assert_eq!(tree.flatten(), sample().flatten());
+
+        // The top level, and the two ends.
+        assert!(tree.shift(5, -1));
+        assert_eq!(tree.flatten(), [(5, 0), (1, 0), (2, 1), (4, 2), (3, 1)]);
+        assert!(!tree.shift(5, -1) && !tree.can_shift(1, 1));
+        // A node without siblings, and a node that does not exist.
+        assert!(!tree.can_shift(4, 1) && !tree.can_shift(4, -1));
+        assert!(!tree.shift(99, 1));
     }
 
     #[test]
