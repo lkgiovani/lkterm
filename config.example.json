@@ -1,0 +1,9 @@
+{
+  "claude": {
+    "command": ["claude"],
+    "accounts": {
+      "pessoal": {},
+      "trabalho": { "CLAUDE_CONFIG_DIR": "/home/voce/.claude-trabalho" }
+    }
+  }
+}
