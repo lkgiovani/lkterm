@@ -24,6 +24,8 @@ use iced_test::runtime::{Action, Task};
 use iced_test::selector::Selector;
 use iced_test::{Simulator, simulator};
 
+use lkterm_ipc::{Position, Request, Response};
+
 use super::*;
 use crate::data::launch::Launch;
 
@@ -806,4 +808,37 @@ fn escape_leaves_the_rename_and_the_move() {
     window.ask(Message::Cancel);
     assert_eq!(window.title(1), "um");
     assert_eq!(window.keys(), [Keys::Terminal(1)]);
+}
+
+#[test]
+fn the_lk_command_puts_a_tab_at_a_place_of_the_tree() {
+    let mut window = Window::with_tabs(&["um", "dois", "três"]);
+    let put = |window: &mut Window, id, to| {
+        let (response, task) = window.app.answer(Request::Move { id, to });
+        window.run(task);
+        window.settle();
+
+        response
+    };
+
+    assert_eq!(put(&mut window, 3, Position::Before(1)), Response::Done);
+    assert_eq!(window.tree(), [(3, 0), (1, 0), (2, 0)]);
+    assert_eq!(put(&mut window, 3, Position::After(1)), Response::Done);
+    assert_eq!(window.tree(), [(1, 0), (3, 0), (2, 0)]);
+    assert_eq!(put(&mut window, 3, Position::Parent(1)), Response::Done);
+    assert_eq!(window.tree(), [(1, 0), (3, 1), (2, 0)]);
+    assert_eq!(put(&mut window, 2, Position::Before(3)), Response::Done);
+    assert_eq!(window.tree(), [(1, 0), (2, 1), (3, 1)]);
+    assert_eq!(put(&mut window, 3, Position::Root), Response::Done);
+    assert_eq!(window.tree(), [(1, 0), (2, 1), (3, 0)]);
+
+    // A tab does not go beside itself, or beside a tab below it.
+    for to in [Position::Before(1), Position::After(2), Position::Parent(1)] {
+        assert!(matches!(put(&mut window, 1, to), Response::Error { .. }));
+    }
+    assert!(matches!(
+        put(&mut window, 1, Position::After(9)),
+        Response::Error { .. }
+    ));
+    assert_eq!(window.tree(), [(1, 0), (2, 1), (3, 0)]);
 }

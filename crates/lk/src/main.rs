@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use lkterm_ipc::{
     ENV_CALLER_PATH, ENV_CLAUDE_ACCOUNT, ENV_NODE, ENV_SOCKET, NodeId, NodeInfo, NodeState,
-    Request, Response, Side, Spawn,
+    Position, Request, Response, Side, Spawn,
 };
 
 use answer::Seen;
@@ -91,16 +91,11 @@ enum Command {
         #[arg(long)]
         id: Option<NodeId>,
     },
-    /// Put a tab, with the tabs below it, below another tab or at the top
-    /// level.
+    /// Put a tab, with the tabs below it, at another place of the tree.
     Move {
         id: NodeId,
-        /// The new parent tab.
-        #[arg(long, required_unless_present = "root", conflicts_with = "root")]
-        parent: Option<NodeId>,
-        /// Put the tab at the top level, without a parent.
-        #[arg(long)]
-        root: bool,
+        #[command(flatten)]
+        to: Destination,
     },
     /// Print the id of this tab.
     Id,
@@ -148,6 +143,36 @@ struct AskArgs {
     lines: usize,
     /// The text to type. Several words are joined with spaces.
     text: Vec<String>,
+}
+
+/// Where `lk move` puts the tab: one of these, and only one.
+#[derive(Args)]
+#[group(required = true, multiple = false)]
+struct Destination {
+    /// Below this tab, after its other children.
+    #[arg(long, value_name = "ID")]
+    parent: Option<NodeId>,
+    /// At the top level, after the tabs that are there.
+    #[arg(long)]
+    root: bool,
+    /// Right before this tab, below the same parent.
+    #[arg(long, value_name = "ID")]
+    before: Option<NodeId>,
+    /// Right after this tab, below the same parent.
+    #[arg(long, value_name = "ID")]
+    after: Option<NodeId>,
+}
+
+impl Destination {
+    fn position(&self) -> Position {
+        match (self.parent, self.before, self.after) {
+            (Some(tab), _, _) => Position::Parent(tab),
+            (_, Some(tab), _) => Position::Before(tab),
+            (_, _, Some(tab)) => Position::After(tab),
+            // clap made sure that one of the four is there.
+            (None, None, None) => Position::Root,
+        }
+    }
 }
 
 /// Where a new tab goes.
@@ -325,13 +350,11 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             };
             ask(Request::Title { id, title })?;
         }
-        Command::Move {
-            id,
-            parent,
-            root: _,
-        } => {
-            // Without `--parent`, clap made sure that `--root` is there.
-            ask(Request::Move { id, parent })?;
+        Command::Move { id, to } => {
+            ask(Request::Move {
+                id,
+                to: to.position(),
+            })?;
         }
         Command::Profiles => match ask(Request::Profiles)? {
             Response::Profiles { profiles } => {
@@ -698,27 +721,22 @@ mod tests {
     }
 
     #[test]
-    fn move_needs_a_parent_or_the_top_level() {
-        let cli = Cli::parse_from(["lk", "move", "4", "--parent", "2"]);
-        assert!(matches!(
-            cli.command,
-            Command::Move {
-                id: 4,
-                parent: Some(2),
-                root: false
+    fn move_needs_one_place_and_only_one() {
+        let place = |args: &[&str]| {
+            let cli = Cli::parse_from([&["lk", "move", "4"], args].concat());
+            match cli.command {
+                Command::Move { id: 4, to } => to.position(),
+                _ => panic!("expected move"),
             }
-        ));
-        let cli = Cli::parse_from(["lk", "move", "4", "--root"]);
-        assert!(matches!(
-            cli.command,
-            Command::Move {
-                id: 4,
-                parent: None,
-                root: true
-            }
-        ));
+        };
+        assert_eq!(place(&["--parent", "2"]), Position::Parent(2));
+        assert_eq!(place(&["--root"]), Position::Root);
+        assert_eq!(place(&["--before", "2"]), Position::Before(2));
+        assert_eq!(place(&["--after", "2"]), Position::After(2));
+
         assert!(Cli::try_parse_from(["lk", "move", "4"]).is_err());
         assert!(Cli::try_parse_from(["lk", "move", "4", "--root", "--parent", "2"]).is_err());
+        assert!(Cli::try_parse_from(["lk", "move", "4", "--before", "2", "--after", "3"]).is_err());
     }
 
     #[test]

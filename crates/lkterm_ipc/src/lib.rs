@@ -49,9 +49,8 @@ pub enum Request {
     Focus { id: NodeId },
     /// Set the title of a tab.
     Title { id: NodeId, title: String },
-    /// Put a tab, with the tabs below it, below another tab. `parent` is
-    /// `None` for the top level.
-    Move { id: NodeId, parent: Option<NodeId> },
+    /// Put a tab, with the tabs below it, at another place of the tree.
+    Move { id: NodeId, to: Position },
     /// The names of the profiles a tab can start with.
     Profiles,
 }
@@ -86,6 +85,20 @@ pub struct Spawn {
 pub enum Side {
     Right,
     Below,
+}
+
+/// A place for a tab in the tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Position {
+    /// At the top level, after the tabs that are there.
+    Root,
+    /// Below this tab, after its other children.
+    Parent(NodeId),
+    /// Right before this tab, below the same parent.
+    Before(NodeId),
+    /// Right after this tab, below the same parent.
+    After(NodeId),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -242,23 +255,27 @@ mod tests {
     }
 
     #[test]
-    fn move_names_the_new_parent_or_the_top_level() {
-        let below = Request::Move {
-            id: 4,
-            parent: Some(2),
-        };
-        let json = serde_json::to_string(&below).unwrap();
-        assert_eq!(json, r#"{"cmd":"move","id":4,"parent":2}"#);
-        assert_eq!(serde_json::from_str::<Request>(&json).unwrap(), below);
-
-        let top = r#"{"cmd":"move","id":4,"parent":null}"#;
-        assert_eq!(
-            serde_json::from_str::<Request>(top).unwrap(),
-            Request::Move {
-                id: 4,
-                parent: None
-            }
-        );
+    fn move_names_a_place_in_the_tree() {
+        let places = [
+            (
+                Position::Parent(2),
+                r#"{"cmd":"move","id":4,"to":{"parent":2}}"#,
+            ),
+            (
+                Position::Before(2),
+                r#"{"cmd":"move","id":4,"to":{"before":2}}"#,
+            ),
+            (
+                Position::After(2),
+                r#"{"cmd":"move","id":4,"to":{"after":2}}"#,
+            ),
+            (Position::Root, r#"{"cmd":"move","id":4,"to":"root"}"#),
+        ];
+        for (to, json) in places {
+            let request = Request::Move { id: 4, to };
+            assert_eq!(serde_json::to_string(&request).unwrap(), json);
+            assert_eq!(serde_json::from_str::<Request>(json).unwrap(), request);
+        }
     }
 
     #[test]

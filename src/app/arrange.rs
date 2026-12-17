@@ -149,6 +149,14 @@ impl App {
 
         self.focus_active()
     }
+
+    /// Puts `tab`, with the tabs below it, right before `other` or right
+    /// after it.
+    pub(super) fn move_beside(&mut self, tab: NodeId, other: NodeId, after: bool) -> Task<Message> {
+        self.tree.move_beside(tab, other, after);
+
+        self.focus_active()
+    }
 }
 
 /// The title that the user typed. `None`: the user typed no title.

@@ -9,7 +9,7 @@ use std::time::Duration;
 use iced::Task;
 use iced::futures::{SinkExt, Stream};
 use iced_term::BackendCommand;
-use lkterm_ipc::{NodeInfo, NodeState, Request, Response, Spawn};
+use lkterm_ipc::{NodeInfo, NodeState, Position, Request, Response, Spawn};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use super::{App, Message};
@@ -162,18 +162,41 @@ impl App {
                 }
                 None => (unknown_tab(id), Task::none()),
             },
-            Request::Move { id, parent } => {
-                let missing = [Some(id), parent]
+            Request::Move { id, to } => {
+                let other = match to {
+                    Position::Root => None,
+                    Position::Parent(tab) | Position::Before(tab) | Position::After(tab) => {
+                        Some(tab)
+                    }
+                };
+                let missing = [Some(id), other]
                     .into_iter()
                     .flatten()
                     .find(|tab| !self.tree.contains(*tab));
-                match missing {
-                    Some(tab) => (unknown_tab(tab), Task::none()),
-                    None if parent == Some(id) => {
-                        let message = format!("tab {id} cannot be its own parent");
-                        (Response::Error { message }, Task::none())
+                let refuse = |message: String| (Response::Error { message }, Task::none());
+
+                match (missing, to) {
+                    (Some(tab), _) => (unknown_tab(tab), Task::none()),
+                    (None, Position::Parent(parent)) if parent == id => {
+                        refuse(format!("tab {id} cannot be its own parent"))
                     }
-                    None => (Response::Done, self.move_to(id, parent)),
+                    (None, Position::Before(tab) | Position::After(tab))
+                        if self.tree.is_inside(tab, id) =>
+                    {
+                        refuse(format!(
+                            "tab {id} cannot go beside tab {tab}, which is in its own branch"
+                        ))
+                    }
+                    (None, Position::Root) => (Response::Done, self.move_to(id, None)),
+                    (None, Position::Parent(parent)) => {
+                        (Response::Done, self.move_to(id, Some(parent)))
+                    }
+                    (None, Position::Before(tab)) => {
+                        (Response::Done, self.move_beside(id, tab, false))
+                    }
+                    (None, Position::After(tab)) => {
+                        (Response::Done, self.move_beside(id, tab, true))
+                    }
                 }
             }
             Request::Profiles => {
