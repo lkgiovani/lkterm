@@ -31,10 +31,12 @@
 | | |
 |---|---|
 | **Abas em árvore** | Uma aba abre abas filhas, e as filhas também. A barra mostra a árvore e o estado de cada aba: rodando, com saída nova, terminou bem ou terminou com erro. |
+| **Tela dividida** | Uma aba divide a tela com uma filha nova, ao lado ou abaixo. Uma aba que já existe também entra na divisão. O mouse muda o tamanho de cada parte. |
+| **Mover e renomear** | Uma aba filha vira aba principal, e uma aba principal vira filha de outra. O título de cada aba é seu para mudar. |
 | **Comando `lk`** | Um programa dentro de uma aba cria, lê, espera e fecha outras abas. Assim um agente, como o Claude Code, roda tarefas em abas filhas e lê o resultado. |
 | **Claude em abas filhas** | `lk claude "tarefa"` abre um Claude Code novo em uma aba filha. `lk ask` conversa com ele e devolve só a resposta, para gastar poucos tokens. Um arquivo dá nome às contas. |
 | **Perfis** | PowerShell e cada distribuição Linux do WSL. Cada perfil tem um número e um atalho. |
-| **Menu do botão direito** | No terminal: copiar, colar e fechar. Na barra: nova aba, nova filha e fechar a aba clicada. |
+| **Menu do botão direito** | No terminal: copiar, colar, dividir, renomear e fechar. Na barra: nova aba, nova filha, dividir, renomear, mover e fechar a aba clicada. |
 | **Zoom e barra ajustável** | `Ctrl` `+` e `Ctrl` `-` mudam o tamanho de tudo. O mouse muda a largura da barra. O lkterm guarda os dois valores. |
 | **Imagem no Claude Code** | `Alt+V` vai para o programa da aba. O Claude Code cola a imagem copiada com ela. |
 | **Atualização** | A página de configurações procura a versão nova, confere o SHA-256 do instalador e instala. As janelas abertas não fecham. |
@@ -90,10 +92,59 @@ A barra à esquerda mostra a árvore. Cada linha tem o estado, o número e o tí
 | `Ctrl+Shift+N` | Nova aba filha da aba atual, com o mesmo perfil dela. |
 | `Ctrl+Shift+W` | Fecha a aba atual e todas as filhas. |
 | `Ctrl+Shift+↑` / `Ctrl+Shift+↓` | Aba anterior / próxima, na ordem da árvore. |
+| `Ctrl+Shift+E` | Divide a tela: uma filha nova à direita da aba atual. |
+| `Ctrl+Shift+O` | Divide a tela: uma filha nova abaixo da aba atual. |
+| `Ctrl+Shift+R` | Renomeia a aba atual. |
+| `Ctrl+Shift+M` | Move a aba atual para outro lugar da árvore. |
 
 O botão `×` no topo da barra fecha a aba atual e as filhas.
 A janela continua aberta quando a última aba fecha. Ela mostra um botão para cada perfil.
 Os atalhos, a barra e o `lk` continuam funcionando. Feche a janela pelo `×` dela.
+
+### Renomear uma aba
+
+`Ctrl+Shift+R`, ou o item Renomear aba do menu, abre um campo no lugar do título.
+O título antigo fica selecionado: digite o novo por cima.
+
+- `Enter` aceita.
+- `Esc`, ou um clique fora do campo, cancela.
+- Um título vazio devolve o título que o programa da aba escolhe.
+
+Um título escolhido por você fica. O programa da aba não muda mais o título.
+
+### Mover uma aba
+
+A aba vai com todas as filhas dela.
+
+1. Aperte `Ctrl+Shift+M`, ou escolha Mover para outra aba… no menu da aba.
+2. Clique na aba que vai ser a mãe. A aba movida vira a última filha dela.
+
+Enquanto você escolhe, a barra mostra dois botões. O botão "aba principal" leva a aba para
+o nível de cima. O botão "cancelar" e a tecla `Esc` não mudam nada.
+O item Tornar aba principal do menu faz o mesmo que o botão, em um passo.
+
+Uma mãe pode ir para baixo de uma filha dela. A filha escolhida toma o lugar da mãe,
+e a mãe vira filha dela. As outras filhas continuam com a mãe.
+
+## Tela dividida
+
+Uma divisão mostra duas ou mais abas ao mesmo tempo. As abas continuam na árvore,
+no mesmo lugar: dividir a tela não move nenhuma aba.
+
+| Ação | Como |
+| --- | --- |
+| Filha nova à direita | `Ctrl+Shift+E`, ou Dividir à direita no menu. |
+| Filha nova abaixo | `Ctrl+Shift+O`, ou Dividir abaixo no menu. |
+| Aba que já existe | Botão direito nela, na barra: Mostrar à direita da aba atual, ou Mostrar abaixo da aba atual. |
+| Tirar uma aba da divisão | Tirar da divisão, no menu. A aba volta a aparecer sozinha. |
+| Mudar o tamanho | Arraste a linha entre duas partes. |
+
+- A parte com a moldura roxa recebe as teclas. Um clique em outra parte muda isso.
+- A filha nova usa o perfil da aba mãe.
+- Clique em qualquer aba da divisão, na barra, e a divisão inteira volta para a tela.
+  Uma aba fora da divisão aparece sozinha.
+- Uma divisão pode ser dividida de novo. Cada aba fica em uma divisão só.
+- Quando uma aba da divisão fecha, as outras ficam com o espaço dela.
 
 ## Tamanho
 
@@ -140,7 +191,12 @@ No terminal:
 | --- | --- |
 | Copiar | Copia a seleção. Fica cinza quando não há seleção. |
 | Colar | Cola o texto da área de transferência. |
+| Dividir à direita / Dividir abaixo | Abre uma filha nova e mostra as duas abas juntas. |
+| Tirar da divisão | Mostra a aba sozinha de novo. Só aparece em uma aba dividida. |
+| Renomear aba | Abre o campo do título na barra. |
 | Fechar aba | Fecha a aba atual e todas as filhas. |
+
+Em uma divisão, o menu vale para a parte clicada. Ela passa a receber as teclas.
 
 Em uma aba da barra:
 
@@ -148,6 +204,12 @@ Em uma aba da barra:
 | --- | --- |
 | Nova aba `<perfil>` | Nova aba no nível de cima. Há um item para cada perfil. |
 | Nova filha `<perfil>` | Nova aba filha da aba clicada. Há um item para cada perfil. |
+| Dividir à direita / Dividir abaixo | Na aba atual: abre uma filha nova e mostra as duas juntas. |
+| Mostrar à direita da aba atual / Mostrar abaixo da aba atual | Em outra aba: ela divide a tela com a aba atual. |
+| Tirar da divisão | Mostra a aba sozinha de novo. Só aparece em uma aba dividida. |
+| Renomear aba | Abre o campo do título. |
+| Mover para outra aba… | Depois, clique na aba que vai ser a mãe. |
+| Tornar aba principal | Leva a aba para o nível de cima. Fica cinza em uma aba que já está lá. |
 | Fechar aba | Fecha a aba clicada e todas as filhas. |
 
 A aba clicada não precisa ser a aba atual. Ela fica destacada enquanto o menu está aberto.
@@ -202,8 +264,8 @@ O `lk` controla a árvore de dentro de uma aba. Ele fica na mesma pasta do `lkte
 e o lkterm coloca essa pasta no `PATH` de cada aba.
 
 ```
-lk spawn [--title T] [--profile P] [--cwd DIR] [--parent ID | --root] [--focus] [-- programa args]
-lk claude [--account NOME] [--title T] [--profile P] [--cwd DIR] [--parent ID | --root] [--focus] [tarefa] [-- args]
+lk spawn [--title T] [--profile P] [--cwd DIR] [--parent ID | --root] [--split right|below] [--focus] [-- programa args]
+lk claude [--account NOME] [--title T] [--profile P] [--cwd DIR] [--parent ID | --root] [--split right|below] [--focus] [tarefa] [-- args]
 lk ask ID [--idle SEGUNDOS] [--timeout SEGUNDOS] [--lines N] [texto]
 lk profiles
 lk list [--json]
@@ -211,6 +273,7 @@ lk read ID [--lines N | --all]
 lk send ID [--enter] texto
 lk wait ID [--idle SEGUNDOS] [--timeout SEGUNDOS]
 lk close ID
+lk move ID (--parent ID | --root)
 lk focus ID
 lk title TITULO [--id ID]
 lk id
@@ -219,6 +282,8 @@ lk id
 - `spawn` cria uma filha da aba onde ele roda e imprime o número da aba nova.
   A aba nova abre em segundo plano. Ela usa o perfil da aba mãe, ou o de `--profile`.
   Sem programa, ela abre o shell do perfil.
+  Com `--split right` ou `--split below`, a aba nova divide a tela com a mãe.
+  As teclas continuam onde estavam.
 - `claude` abre uma filha com um Claude Code novo e imprime o número da aba.
   A tarefa é a primeira mensagem para ele.
 - `ask` digita o texto na aba, espera a aba ficar quieta e imprime só o que é novo.
@@ -229,6 +294,7 @@ lk id
 - `wait` espera o programa da aba terminar. Com `--idle`, ele também para quando a aba
   fica esse tempo sem imprimir. Com `--timeout`, ele desiste e sai com código 124.
 - `close` fecha a aba e todas as filhas.
+- `move` leva a aba, com as filhas dela, para baixo de `--parent`. Com `--root`, para o nível de cima.
 
 Exemplo, um pai que roda duas tarefas e lê o resultado:
 
@@ -251,6 +317,8 @@ lk ask $id                          # espera e imprime o que o filho escreveu
 lk ask $id "agora faça o commit"    # digita, espera e imprime só a resposta
 lk close $id
 ```
+
+Com `lk claude --split right "tarefa"`, o filho aparece ao lado do pai, e você vê os dois.
 
 O `ask` existe para gastar pouco. A tela de um Claude Code tem muito desenho, e um agente
 paga por cada linha que lê. Por isso o `ask` não imprime a tela inteira. Ele tira:
@@ -389,6 +457,14 @@ e o arquivo antigo (`lkterm-dev.old-<número>.exe`) some em uma instalação dep
 O build Linux (`cargo run`) também abre a janela, pelo WSLg. Ele serve para testar a lógica
 das abas sem abrir nada no Windows.
 
+Os testes em `src/app/tests.rs` usam a janela sem abrir nenhuma: eles montam a tela, clicam
+no que ela mostra e digitam. Eles rodam em Linux e macOS, com um `sh` em cada aba.
+Para ver a tela de alguns passos, peça as imagens:
+
+```
+LKTERM_SHOTS=/tmp/telas cargo test -p lkterm app::tests
+```
+
 ### Publicar uma versão
 
 ```
@@ -425,12 +501,15 @@ src/                  a janela (binário lkterm)
   app.rs              estado, mensagens e o que a janela mostra
   app/tab.rs          uma aba: terminal, título, estado do programa
   app/tabs.rs         abrir, selecionar e fechar abas
+  app/arrange.rs      mover, renomear e dividir a tela
   app/shortcut.rs     atalhos de teclado
   app/remote.rs       pedidos do comando lk
   app/settings.rs     página de configurações: atualizar e desinstalar
   app/icon.rs         ícone da janela
+  app/tests.rs        testes que usam a janela sem tela
   data/               dados e regras, sem desenho
     tree.rs           a árvore de abas
+    split.rs          as abas que dividem a tela
     profile.rs        perfis e distribuições do WSL
     launch.rs         programa e ambiente de cada aba
     prefs.rs          zoom e largura da barra, salvos em arquivo
