@@ -28,7 +28,10 @@ if [ -n "${TMUX:-}" ]; then
   if [ -n "$client" ] && [ -r "/proc/$client/environ" ]; then
     variables=$(tr '\0' '\n' <"/proc/$client/environ")
   fi
-  from_client() { printf '%s\n' "$variables" | sed -n "s/^$1=//p" | head -n 1; }
+  from_client() {
+    name=$1
+    printf '%s\n' "$variables" | sed -n "s/^$name=//p" | head -n 1
+  }
   LKTERM_SOCKET=$(from_client LKTERM_SOCKET)
   LKTERM_ID=$(from_client LKTERM_ID)
   export LKTERM_SOCKET LKTERM_ID
