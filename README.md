@@ -299,6 +299,16 @@ de um workspace salva as abas a cada mudança. Quando você abre o workspace de 
 
 O nome no alto da árvore abre o menu dos workspaces. Uma janela sem workspace mostra "abas".
 
+**Antes de usar, faça isto uma vez.** Sem estes passos, o workspace guarda as abas, mas não
+guarda a pasta nem a conversa do Claude.
+
+1. Ponha os [hooks do Claude Code](#abas-do-claude-que-dormem) no `settings.json` de cada
+   conta do Claude. Sem eles, a aba não sabe qual conversa o Claude tem.
+2. Para cada terminal que você usa, ponha as linhas que informam a pasta. Veja
+   [A pasta de cada terminal](#a-pasta-de-cada-terminal) abaixo: zsh, tmux e PowerShell.
+3. Para ter uma conta do Claude por workspace, escreva o
+   [arquivo de contas](#contas-do-claude-code).
+
 | Item | O que faz |
 |---|---|
 | Um nome | Abre esse workspace em uma janela nova. Se outra janela já tem ele aberto, ela vem para a frente. |
@@ -317,8 +327,13 @@ workspace.
 workspace recebe as variáveis da conta, como `CLAUDE_CONFIG_DIR`. Assim um `claude` digitado em
 qualquer aba usa essa conta. A conta de `lk claude --account` vale mais.
 
-**A pasta de cada terminal.** O terminal informa a pasta atual ao lkterm por uma sequência de
-escape (OSC 7). Sem ela, a aba volta na pasta em que abriu. Para o zsh, no fim do `~/.zshrc`:
+Cada workspace é um arquivo JSON em `%APPDATA%\lkterm\workspaces` (no Linux,
+`~/.config/lkterm/workspaces`).
+
+### A pasta de cada terminal
+
+O terminal informa a pasta atual ao lkterm por uma sequência de escape (OSC 7). Sem ela, a aba
+volta na pasta em que abriu. Para o zsh, no fim do `~/.zshrc`:
 
 ```zsh
 _lkterm_cwd() {
@@ -333,7 +348,14 @@ autoload -Uz add-zsh-hook
 add-zsh-hook precmd _lkterm_cwd
 ```
 
-Dentro do tmux, a sequência só passa com `set -g allow-passthrough on` no `~/.tmux.conf`.
+Se você usa o tmux, ponha também esta linha no `~/.tmux.conf`. Sem ela, o tmux não deixa a
+sequência passar:
+
+```
+set -g allow-passthrough on
+```
+
+Depois, rode `tmux source-file ~/.tmux.conf` ou abra o tmux de novo.
 
 Para o PowerShell, no fim do perfil (`$PROFILE`):
 
@@ -351,13 +373,13 @@ if (-not $global:LktermPrompt) {
 }
 ```
 
-**Um Claude que caiu.** Quando o programa de uma aba termina com erro e o Claude dela não
-encerrou a sessão, a aba dorme em vez de fechar. Isso acontece, por exemplo, com
-`wsl --shutdown`. Abra a aba para continuar a conversa. Os workspaces e a volta do Claude
-precisam dos [hooks](#abas-do-claude-que-dormem).
+Abra um terminal novo depois de mudar esses arquivos.
 
-Cada workspace é um arquivo JSON em `%APPDATA%\lkterm\workspaces` (no Linux,
-`~/.config/lkterm/workspaces`).
+### Um Claude que caiu
+
+Quando o programa de uma aba termina com erro e o Claude dela não
+encerrou a sessão, a aba dorme em vez de fechar. Isso acontece, por exemplo, com
+`wsl --shutdown`. Abra a aba para continuar a conversa.
 
 ## Configurações
 
