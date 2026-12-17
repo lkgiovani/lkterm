@@ -31,12 +31,12 @@
 | | |
 |---|---|
 | **Abas em árvore** | Uma aba abre abas filhas, e as filhas também. A barra mostra a árvore e o estado de cada aba: rodando, com saída nova, terminou bem ou terminou com erro. |
-| **Tela dividida** | Uma aba divide a tela com uma filha nova, ao lado ou abaixo. Arraste qualquer aba da barra para a tela e solte no lado que quiser: esquerda, direita, cima ou baixo de cada parte. O mouse também muda o tamanho de cada parte. |
+| **Tela dividida** | Uma aba divide a tela com uma filha nova, ao lado ou abaixo. Arraste qualquer aba da barra para a tela e solte no lado que quiser: esquerda, direita, cima ou baixo de cada parte. O mouse também muda o tamanho de cada parte. A barra marca as abas de cada divisão. |
 | **Mover e renomear** | Arraste uma aba para outro lugar da árvore: filha de outra aba, antes ou depois dela. Uma aba filha vira aba principal, e uma aba principal vira filha. O título de cada aba é seu para mudar. |
 | **Comando `lk`** | Um programa dentro de uma aba cria, lê, espera e fecha outras abas. Assim um agente, como o Claude Code, roda tarefas em abas filhas e lê o resultado. |
 | **Claude em abas filhas** | `lk claude "tarefa"` abre um Claude Code novo em uma aba filha. `lk ask` conversa com ele e devolve só a resposta, para gastar poucos tokens. Um arquivo dá nome às contas. |
 | **Perfis** | PowerShell e cada distribuição Linux do WSL. Cada perfil tem um número e um atalho. Você escolhe nas configurações qual deles abre em uma aba nova. |
-| **Menu do botão direito** | No terminal: copiar, colar, dividir, renomear e fechar. Na barra: nova aba, nova filha, dividir, renomear, mover, subir, descer e fechar a aba clicada. |
+| **Menu do botão direito** | No terminal: copiar, colar, dividir, renomear e fechar. Na barra: nova aba, nova filha, escolher o terminal, dividir, renomear, mover, subir, descer e fechar a aba clicada. |
 | **Zoom e barra ajustável** | `Ctrl` `+` e `Ctrl` `-` mudam o tamanho de tudo. O mouse muda a largura da barra. O lkterm guarda os dois valores. |
 | **Imagem no Claude Code** | `Alt+V` vai para o programa da aba. O Claude Code cola a imagem copiada com ela. |
 | **Atualização** | A página de configurações procura a versão nova, confere o SHA-256 do instalador e instala. As janelas abertas não fecham. |
@@ -67,7 +67,7 @@ A mesma página tem um arquivo `.zip` com os programas, sem instalador. Extraia 
 ## Uso
 
 ```
-lkterm                      # abre o perfil padrão
+lkterm                      # abre o terminal padrão
 lkterm -e <programa> [args] # abre outro programa
 ```
 
@@ -90,7 +90,7 @@ Veja [Tela dividida](#tela-dividida).
 
 | Atalho | Ação |
 | --- | --- |
-| `Ctrl+Shift+T` | Nova aba no nível de cima, com o perfil padrão. |
+| `Ctrl+Shift+T` | Nova aba no nível de cima, com o terminal padrão. |
 | `Ctrl+Shift+1` a `Ctrl+Shift+9` | Nova aba no nível de cima, com o perfil desse número. |
 | `Ctrl+Shift+N` | Nova aba filha da aba atual, com o mesmo perfil dela. |
 | `Ctrl+Shift+W` | Fecha a aba atual e todas as filhas. |
@@ -158,6 +158,10 @@ lugar da mãe, e a mãe vira filha dela. As outras filhas continuam com a mãe.
 Uma divisão mostra duas ou mais abas ao mesmo tempo. As abas continuam na árvore,
 no mesmo lugar: dividir a tela não move nenhuma aba.
 
+<p align="center">
+  <img src="docs/divisao.png" width="860" alt="Tela dividida: a aba web à esquerda e a filha build à direita. Na barra, as duas têm a marca de divisão">
+</p>
+
 | Ação | Como |
 | --- | --- |
 | Filha nova à direita | `Ctrl+Shift+E`, ou Dividir à direita no menu. |
@@ -176,6 +180,8 @@ mais perto do mouse fica roxa: a aba arrastada entra ali quando você solta, e r
 - Uma aba que vem de outra divisão sai de lá.
 - A parte da própria aba arrastada não é um lugar para ela: ali não aparece marca.
 - `Esc` cancela.
+
+**Como a divisão funciona.**
 
 - A parte com a moldura roxa recebe as teclas. Um clique em outra parte muda isso.
 - A filha nova usa o perfil da aba mãe.
@@ -216,7 +222,7 @@ A barra vai de 120 a 600 de largura.
 Durante o arraste só a barra se mexe. O terminal muda de largura uma vez, quando você solta.
 Assim o programa da aba recebe um tamanho novo, e não um para cada passo do mouse.
 
-O lkterm guarda o zoom e a largura em `%APPDATA%\lkterm\prefs.json`
+O lkterm guarda o zoom, a largura da barra e o terminal padrão em `%APPDATA%\lkterm\prefs.json`
 (`~/.config/lkterm/prefs.json` no Linux) e usa os mesmos valores na próxima abertura.
 
 ## Copiar e colar
@@ -236,7 +242,7 @@ O próprio Claude Code lê a imagem da área de transferência. O lkterm só ent
 O menu muda com o lugar do clique.
 
 <p align="center">
-  <img src="docs/menu.png" width="560" alt="Menu do botão direito em uma aba da barra">
+  <img src="docs/menu.png" width="520" alt="Menu do botão direito na aba web, da barra">
 </p>
 
 No terminal:
@@ -280,7 +286,7 @@ O item Colar cola texto. Para uma imagem no Claude Code, use `Alt+V`.
 `Ctrl+,` ou a linha "configurações" no fim da barra abre a página. `Esc` volta para a aba.
 
 <p align="center">
-  <img src="docs/configuracoes.png" width="760" alt="Página de configurações: versão, atualização e desinstalar">
+  <img src="docs/configuracoes.png" width="760" alt="Página de configurações: terminal padrão, versão, atualização e desinstalar">
 </p>
 
 **Terminal padrão.** Um botão para cada perfil. O perfil marcado é o de uma aba nova: a
@@ -349,6 +355,7 @@ lk id
 
 - `spawn` cria uma filha da aba onde ele roda e imprime o número da aba nova.
   A aba nova abre em segundo plano. Ela usa o perfil da aba mãe, ou o de `--profile`.
+  Com `--root`, sem mãe, ela usa o terminal padrão.
   Sem programa, ela abre o shell do perfil.
   Com `--split`, a aba nova divide a tela com a mãe e fica no lado pedido:
   `right`, `below`, `left` ou `above`.
@@ -495,7 +502,7 @@ As variáveis passam entre o Windows e o WSL pelo `WSLENV`.
 - Interface: [iced](https://github.com/iced-rs/iced), sem webview.
 - Emulação de terminal e PTY (ConPTY): [alacritty_terminal](https://github.com/alacritty/alacritty).
 - Widget de terminal: fork local do `iced_term` em `vendor/iced_term`. Veja o README de lá.
-- Perfil padrão: PowerShell 7 (`pwsh.exe`). Sem ele, Windows PowerShell.
+- Perfil PowerShell: PowerShell 7 (`pwsh.exe`). Sem ele, o Windows PowerShell.
 - Fonte: FiraCode Nerd Font. A fonte precisa estar instalada no Windows.
 - Atualização: HTTPS dentro do programa, com `ureq` e `rustls`. Instalador feito com Inno Setup.
 
@@ -574,7 +581,7 @@ src/                  a janela (binário lkterm)
   app/arrange.rs      mover, renomear e dividir a tela
   app/shortcut.rs     atalhos de teclado
   app/remote.rs       pedidos do comando lk
-  app/settings.rs     página de configurações: atualizar e desinstalar
+  app/settings.rs     página de configurações: terminal padrão, atualizar e desinstalar
   app/icon.rs         ícone da janela
   app/tests.rs        testes que usam a janela sem tela
   data/               dados e regras, sem desenho
@@ -582,12 +589,12 @@ src/                  a janela (binário lkterm)
     split.rs          as abas que dividem a tela
     profile.rs        perfis e distribuições do WSL
     launch.rs         programa e ambiente de cada aba
-    prefs.rs          zoom e largura da barra, salvos em arquivo
+    prefs.rs          zoom, largura da barra e terminal padrão, salvos em arquivo
     update.rs         procura, baixa e instala uma versão nova
     install.rs        como esta cópia foi instalada, e o desinstalador
   view/               partes da tela
-    sidebar.rs        a barra com a árvore
-    menu.rs           menu do botão direito
+    sidebar.rs        a barra com a árvore e a marca de divisão
+    menu.rs           menu do botão direito e a página de escolher o terminal
     welcome.rs        tela sem abas
     settings.rs       página de configurações
   widget/             widgets que o iced não tem
