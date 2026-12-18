@@ -1933,3 +1933,38 @@ fn a_claude_that_was_stopped_from_outside_leaves_its_tab_asleep() {
     window.run(task);
     assert!(!window.app.tabs.contains_key(&typed));
 }
+
+#[test]
+fn a_dropped_file_gives_its_path_to_the_tab_on_screen() {
+    let mut window = Window::with_tabs(&["um"]);
+    let id = window.app.active.unwrap();
+    window.lk(Request::Send {
+        id,
+        text: "printf '<%s>' ".to_string(),
+    });
+
+    // Explorer gives one event for each file of a drop.
+    for path in ["/tmp/a b.txt", "/tmp/it's.png"] {
+        let event = Event::Window(window::Event::FileDropped(path.into()));
+        let message = file_drops(event, event::Status::Ignored, window::Id::unique());
+        window.ask(message.expect("a drop is a message"));
+    }
+    window.lk(Request::Send {
+        id,
+        text: "\n".to_string(),
+    });
+
+    // The shell reads each path as one word.
+    window.wait_for(id, "</tmp/a b.txt></tmp/it's.png>");
+
+    // The settings page hides the tab: a drop then does nothing.
+    window.app.settings.open = true;
+    window.ask(Message::FileDropped("/tmp/nada".into()));
+    window.ask(Message::Settings(settings::Message::Close));
+    window.lk(Request::Send {
+        id,
+        text: "echo fim\n".to_string(),
+    });
+    window.wait_for(id, "fim\nfim");
+    assert!(!window.app.tabs[&id].term.text(None).contains("nada"));
+}

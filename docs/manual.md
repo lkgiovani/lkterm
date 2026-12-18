@@ -545,6 +545,28 @@ O item Colar cola texto. Para uma imagem no Claude Code, use `Alt+V`.
 Para mostrar um print ao Claude Code: copie a imagem (`Win+Shift+S`) e aperte `Alt+V` no Claude.
 O próprio Claude Code lê a imagem da área de transferência. O lkterm só entrega a tecla.
 
+### Arrastar um arquivo
+
+Arraste um arquivo do Explorer para a janela. O caminho dele entra na aba em foco, como se você
+digitasse, seguido de um espaço. Arraste vários arquivos de uma vez para ter um caminho atrás do
+outro. O lkterm não aperta Enter.
+
+O caminho sai no formato do shell da aba:
+
+| Aba | Arquivo | Texto |
+| --- | --- | --- |
+| PowerShell | `C:\projetos\notas.txt` | `C:\projetos\notas.txt` |
+| PowerShell | `C:\Meus Arquivos\foto.png` | `'C:\Meus Arquivos\foto.png'` |
+| WSL | `C:\projetos\notas.txt` | `/mnt/c/projetos/notas.txt` |
+| WSL | `C:\Meus Arquivos\foto.png` | `'/mnt/c/Meus Arquivos/foto.png'` |
+| WSL | `\\wsl.localhost\Ubuntu\home\eu\a.rs` | `/home/eu/a.rs` |
+
+As aspas aparecem só quando o nome tem um espaço, um acento ou um símbolo que o shell lê.
+
+O caminho entra como uma colagem. Assim o Claude Code anexa uma imagem arrastada, como faz com
+`Alt+V`. Com a tela dividida, o caminho vai para o painel em foco: clique nele antes, se precisar.
+Uma aba dormindo e a página de configurações não recebem o caminho.
+
 ## Roda do mouse
 
 | Programa da aba | O que a roda faz |

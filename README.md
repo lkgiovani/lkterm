@@ -47,6 +47,7 @@
 | **[Menu do botão direito](docs/manual.md#menu-do-botão-direito)** | No terminal: copiar, colar, dividir, renomear e fechar. Na barra: nova aba, nova filha, escolher o terminal, dividir, renomear, mover, subir, descer e fechar a aba clicada. |
 | **Zoom e barra ajustável** | `Ctrl` `+` e `Ctrl` `-` mudam o tamanho de tudo. O mouse muda a largura da barra. O lkterm guarda os dois valores. |
 | **Imagem no Claude Code** | `Alt+V` vai para o programa da aba. O Claude Code cola a imagem copiada com ela. |
+| **[Arrastar arquivo](docs/manual.md#arrastar-um-arquivo)** | Solte um arquivo do Explorer na janela, e o caminho dele entra na aba: `C:\...` no PowerShell, `/mnt/c/...` no WSL, com aspas quando precisa. |
 | **[Atualização](docs/manual.md#configurações)** | A página de configurações procura a versão nova, confere o SHA-256 do instalador e instala. As janelas abertas não fecham. |
 | **Instalador** | Instala só para o seu usuário, sem pedir administrador. A desinstalação fica na página de configurações e no Windows. |
 | **Sem webview** | Interface nativa com [iced](https://github.com/iced-rs/iced). O renderizador padrão é por software e usa menos memória que o de GPU. |

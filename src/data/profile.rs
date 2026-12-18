@@ -4,7 +4,7 @@
 //! distribution of WSL.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::launch::{Launch, program_name};
 
@@ -157,6 +157,87 @@ impl Profile {
             }
         }
     }
+}
+
+impl Profile {
+    /// The text for a file that the user dropped on the window: its path as
+    /// one word of the shell of this profile. A tab of WSL gets the Linux
+    /// path of the file.
+    pub fn dropped(&self, path: &Path) -> String {
+        let path = path.to_string_lossy();
+
+        match &self.kind {
+            Kind::Native { program, .. } if is_powershell(program) => powershell_word(&path),
+            Kind::Native { .. } => sh_word(&path),
+            Kind::Wsl { .. } => sh_word(&linux_path(&path)),
+        }
+    }
+}
+
+/// The path of a Windows file inside WSL: `C:\a\b` is `/mnt/c/a/b`, and
+/// `\\wsl.localhost\Ubuntu\home` is `/home`. Another path stays as it is.
+fn linux_path(path: &str) -> String {
+    if let [drive, b':', rest @ ..] = path.as_bytes()
+        && drive.is_ascii_alphabetic()
+    {
+        let drive = drive.to_ascii_lowercase() as char;
+        let rest = String::from_utf8_lossy(rest).replace('\\', "/");
+
+        return match rest.trim_start_matches('/') {
+            "" => format!("/mnt/{drive}"),
+            rest => format!("/mnt/{drive}/{rest}"),
+        };
+    }
+    for share in [r"\\wsl.localhost\", r"\\wsl$\"] {
+        let inside = path
+            .get(..share.len())
+            .filter(|start| start.eq_ignore_ascii_case(share))
+            .map(|_| &path[share.len()..]);
+        if let Some(inside) = inside {
+            // The first part is the name of the distribution.
+            let inside = inside.split_once('\\').map_or("", |(_, inside)| inside);
+            return format!("/{}", inside.replace('\\', "/"));
+        }
+    }
+
+    path.to_string()
+}
+
+/// `text` as one word of `sh`. Quotes go around it when it has a character
+/// that the shell reads, such as a space. A `~` at the start is one too.
+fn sh_word(text: &str) -> String {
+    let plain = !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/._-+,:@%=".contains(c));
+    if plain {
+        return text.to_string();
+    }
+
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
+/// `text` as one word of PowerShell. In single quotes, PowerShell reads
+/// nothing but the quote itself, which it takes twice. It also takes the
+/// typographic single quotes as quotes.
+fn powershell_word(text: &str) -> String {
+    let plain = !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "\\/._-:".contains(c));
+    if plain {
+        return text.to_string();
+    }
+    let mut word = String::from("'");
+    for c in text.chars() {
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+            word.push(c);
+        }
+        word.push(c);
+    }
+    word.push('\'');
+
+    word
 }
 
 fn is_powershell(program: &str) -> bool {
@@ -441,5 +522,45 @@ mod tests {
     #[test]
     fn detect_always_gives_a_default_profile() {
         assert!(!detect().is_empty());
+    }
+
+    #[test]
+    fn dropped_file_is_one_word_of_the_shell_of_the_tab() {
+        let drop = |profile: &Profile, path: &str| profile.dropped(Path::new(path));
+
+        assert_eq!(
+            drop(&powershell(), r"C:\work\notes.txt"),
+            r"C:\work\notes.txt"
+        );
+        assert_eq!(
+            drop(&powershell(), r"C:\Users\a\My Files\it's.png"),
+            r"'C:\Users\a\My Files\it''s.png'"
+        );
+        assert_eq!(
+            drop(&powershell(), "C:\\a\u{2019}b"),
+            "'C:\\a\u{2019}\u{2019}b'"
+        );
+        assert_eq!(drop(&powershell(), r"C:\a$b"), r"'C:\a$b'");
+
+        assert_eq!(
+            drop(&ubuntu(), r"C:\work\notes.txt"),
+            "/mnt/c/work/notes.txt"
+        );
+        assert_eq!(drop(&ubuntu(), r"D:\"), "/mnt/d");
+        assert_eq!(
+            drop(&ubuntu(), r"C:\Users\a\My Files\it's.png"),
+            r"'/mnt/c/Users/a/My Files/it'\''s.png'"
+        );
+        assert_eq!(
+            drop(&ubuntu(), r"\\wsl.localhost\Ubuntu\home\lk\a.rs"),
+            "/home/lk/a.rs"
+        );
+        assert_eq!(drop(&ubuntu(), r"\\WSL$\Ubuntu\tmp"), "/tmp");
+        assert_eq!(drop(&ubuntu(), r"\\server\share\a"), r"'\\server\share\a'");
+
+        let sh = Profile::native("sh", "/bin/sh");
+        assert_eq!(drop(&sh, "/home/lk/a.txt"), "/home/lk/a.txt");
+        assert_eq!(drop(&sh, "~/a b"), "'~/a b'");
+        assert_eq!(drop(&sh, "/tmp/ação.txt"), "'/tmp/ação.txt'");
     }
 }

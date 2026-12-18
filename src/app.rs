@@ -16,6 +16,8 @@ pub mod workspace;
 mod tests;
 
 use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use iced::keyboard::{self, Key, key::Named};
 use iced::theme::Palette;
@@ -24,7 +26,7 @@ use iced::{
     Background, Border, Color, Element, Point, Size, Subscription, Task, Theme, event, mouse,
     padding, window,
 };
-use iced_term::TerminalView;
+use iced_term::{BackendCommand, TerminalView};
 use lkterm_ipc::NodeState;
 
 use crate::data::install::Install;
@@ -160,6 +162,9 @@ pub enum Message {
     Paste,
     /// The clipboard gave its text. `None`: it has no text.
     Pasted(Option<String>),
+    /// The user dropped a file on the window. A drop of several files
+    /// gives one message for each file.
+    FileDropped(PathBuf),
     Settings(settings::Message),
     Workspace(workspace::Message),
     /// End the Claude of a tab, and keep its text. `branch`: the tabs below
@@ -548,6 +553,10 @@ impl App {
                 self.paste(text);
                 Task::none()
             }
+            Message::FileDropped(path) => {
+                self.drop_file(&path);
+                Task::none()
+            }
             Message::Settings(message) => self.on_settings(message),
             Message::Workspace(message) => self.on_workspace(message),
             Message::Sleep { tab, branch } => {
@@ -726,6 +735,7 @@ impl App {
         let mut events = vec![
             Subscription::run(remote::calls).map(|call| Message::Ipc(Box::new(call))),
             event::listen_with(shortcut::shortcut),
+            event::listen_with(file_drops),
             window::open_events().map(Message::WindowOpened),
         ];
         if self.prefs.sleep_after().is_some() {
@@ -903,6 +913,37 @@ impl App {
         {
             tab.term.paste(&text);
         }
+    }
+
+    /// Writes the path of a dropped file into the tab on screen, as a
+    /// paste. A program that reads a paste, such as Claude Code, gets only
+    /// the path. A space follows it, so the paths of several files stay
+    /// apart.
+    fn drop_file(&mut self, path: &Path) {
+        if self.settings.open {
+            return;
+        }
+        let tab = self.active.and_then(|id| self.tabs.get_mut(&id));
+        let Some(tab) = tab.filter(|tab| tab.state == NodeState::Running && !tab.is_asleep())
+        else {
+            return;
+        };
+        let Some(profile) = self.profiles.get(tab.profile) else {
+            return;
+        };
+
+        tab.term.paste(&profile.dropped(path));
+        let space = BackendCommand::Write(b" ".to_vec());
+        tab.term.handle(iced_term::Command::ProxyToBackend(space));
+        tab.touched = Instant::now();
+    }
+}
+
+/// A file that the user dropped on the window.
+fn file_drops(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
+    match event {
+        iced::Event::Window(window::Event::FileDropped(path)) => Some(Message::FileDropped(path)),
+        _ => None,
     }
 }
 
