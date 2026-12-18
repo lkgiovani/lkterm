@@ -354,6 +354,10 @@ const questions = [
     "Não. A aba volta com claude --resume, na mesma conversa, na mesma pasta e na mesma conta. Para isso, ponha os hooks do lkterm no Claude Code uma vez.",
   ],
   [
+    "Posso arrastar um arquivo para o terminal?",
+    "Sim. Solte o arquivo na janela, e o caminho dele entra na aba em foco: C:\\... no PowerShell e /mnt/c/... no WSL, com aspas quando o nome tem espaço. No Claude Code, uma imagem arrastada vira anexo.",
+  ],
+  [
     "Como atualizo?",
     "Abra as configurações (Ctrl+,) e clique em Procurar atualização. O lkterm baixa o instalador, confere o SHA-256 e instala. As janelas abertas continuam na versão antiga até você fechar.",
   ],

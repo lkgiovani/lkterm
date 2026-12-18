@@ -7,6 +7,7 @@ export const links = {
   issues: `${repo}/issues`,
   manual: `${repo}/blob/main/docs/manual.md`,
   setup: `${repo}/blob/main/docs/manual.md#antes-de-usar`,
+  drop: `${repo}/blob/main/docs/manual.md#arrastar-um-arquivo`,
   development: `${repo}/blob/main/docs/desenvolvimento.md`,
   license: `${repo}/blob/main/LICENSE`,
   font: "https://www.nerdfonts.com/font-downloads",
