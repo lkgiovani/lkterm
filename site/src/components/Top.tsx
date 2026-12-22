@@ -61,11 +61,11 @@ export function Hero() {
 
       <div className="mx-auto max-w-[1200px] text-center">
         <a
-          href={links.drop}
+          href={links.alerts}
           className="inline-flex items-center gap-2 rounded-full border border-line-strong bg-surface py-1 pr-3 pl-1 text-[13px] text-dim transition-colors hover:text-fg"
         >
           <span className="rounded-full bg-neon/15 px-2 py-0.5 text-xs font-medium text-neon-soft">Novo</span>
-          v0.4: arraste um arquivo e o caminho entra na aba
+          v0.5: o Windows avisa quando o Claude precisa de você
           <ArrowRight className="size-3.5" />
         </a>
 

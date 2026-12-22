@@ -1,5 +1,5 @@
 import { Nav, Hero } from "@/components/Top";
-import { Claude, Compare, Features, Footer, GetIt, Points, Questions, Workspaces } from "@/components/Sections";
+import { Claude, Compare, Features, Shortcuts, Footer, GetIt, Points, Questions, Workspaces } from "@/components/Sections";
 
 export default function App() {
   return (
@@ -9,6 +9,7 @@ export default function App() {
         <Hero />
         <Points />
         <Features />
+        <Shortcuts />
         <Workspaces />
         <Claude />
         <Compare />

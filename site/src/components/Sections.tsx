@@ -2,18 +2,24 @@ import { useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   ArrowDownToLine,
+  BellRing,
   Check,
+  Command,
   Copy,
   Cpu,
+  FileCode,
   FolderTree,
   Layers,
   Minus,
   MoonStar,
   Plus,
   RefreshCw,
+  Search,
+  SkipForward,
   SquareSplitHorizontal,
   SquareTerminal,
   Terminal,
+  Undo2,
 } from "lucide-react";
 import { FaGithub } from "react-icons/fa";
 import { Button, Heading, Reveal, Section } from "@/components/ui";
@@ -128,6 +134,39 @@ export function Features() {
             />
           </AnimatePresence>
         </div>
+      </div>
+    </Section>
+  );
+}
+
+/* ---------- the shortcuts, as a grid ---------- */
+
+const shortcuts = [
+  [BellRing, "O Claude avisa", "", "Quando ele termina ou espera uma resposta, a árvore marca a aba e o Windows mostra uma notificação. Um clique nela abre a aba."],
+  [SkipForward, "A próxima que espera você", "Ctrl+Shift+A", "Vai direto para a aba com aviso: primeiro as que esperam uma resposta, depois as que terminaram."],
+  [Command, "Paleta de comandos", "Ctrl+Shift+P", "Digite parte do nome e vá para uma aba, um workspace ou uma ação."],
+  [Search, "Busca", "Ctrl+Shift+F", "Acha um texto na tela e no que já subiu, e passa de um resultado para o outro."],
+  [Undo2, "Reabrir a aba fechada", "Ctrl+Shift+Z", "Ela volta com as filhas, na mesma pasta e na mesma conversa do Claude."],
+  [FileCode, "Do erro para o código", "Ctrl+clique", "Clique em src/app.rs:120 e o VS Code abre o arquivo nessa linha, no Windows e no WSL."],
+] as const;
+
+export function Shortcuts() {
+  return (
+    <Section id="atalhos" className="border-t border-line">
+      <Reveal>
+        <Heading title="Menos procura, mais trabalho.">Com muitas abas abertas, o lkterm diz qual precisa de você e leva até ela.</Heading>
+      </Reveal>
+      <div className="mt-14 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {shortcuts.map(([Icon, title, keys, text]) => (
+          <Reveal key={title} className="rounded-2xl border border-line bg-surface p-6">
+            <div className="flex flex-wrap items-center gap-2.5 text-[15px] font-medium">
+              <Icon className="size-4 text-dim" />
+              {title}
+              {keys && <kbd className="ml-auto rounded border border-line-strong px-1.5 py-0.5 font-mono text-xs font-normal text-dim">{keys}</kbd>}
+            </div>
+            <p className="mt-3 text-[15px] leading-relaxed text-dim">{text}</p>
+          </Reveal>
+        ))}
       </div>
     </Section>
   );
@@ -291,6 +330,7 @@ const rows: [string, Cell, Cell][] = [
   ["Estado de cada programa na barra", true, "Em parte"],
   ["Um programa abre, lê e fecha abas", "Comando lk", false],
   ["Claude Code em aba filha, com resposta curta", "lk claude e lk ask", false],
+  ["Avisa qual Claude precisa de você", true, false],
   ["Claude parado libera a memória", true, false],
   ["Volta as abas, as pastas e as conversas", "Workspaces", "Em parte"],
 ];
