@@ -91,6 +91,10 @@ impl Window {
                 store: None,
                 workspace_names: Vec::new(),
                 accounts: std::collections::BTreeMap::new(),
+                focused: true,
+                search: None,
+                palette: None,
+                closed: Vec::new(),
             },
             size: WINDOW,
             renderer,
@@ -1967,4 +1971,261 @@ fn a_dropped_file_gives_its_path_to_the_tab_on_screen() {
     });
     window.wait_for(id, "fim\nfim");
     assert!(!window.app.tabs[&id].term.text(None).contains("nada"));
+}
+
+/// What the listeners of the window make of a key that nothing used.
+fn named(key: Named, modifiers: keyboard::Modifiers) -> Event {
+    Event::Keyboard(keyboard::Event::KeyPressed {
+        key: Key::Named(key),
+        modified_key: Key::Named(key),
+        physical_key: keyboard::key::Physical::Unidentified(
+            keyboard::key::NativeCode::Unidentified,
+        ),
+        location: keyboard::Location::Standard,
+        modifiers,
+        text: None,
+        repeat: false,
+    })
+}
+
+#[test]
+fn a_claude_that_needs_the_user_has_a_mark_and_a_shortcut() {
+    use attention::Attention::{Asking, Finished};
+    use lkterm_ipc::AgentEvent::{Done, Waiting, Working};
+    use sidebar::Marker;
+
+    let mut window = with_fake_shell("attention");
+    let first = window.app.active.unwrap();
+    let done = window.open_shell("pronto");
+    let asks = window.open_shell("pergunta");
+    let of = |window: &Window, id| window.app.tabs[&id].attention;
+
+    // The user looks at the tab: nothing to tell.
+    window.claude(first, Working, "s-0");
+    window.claude(first, Done, "s-0");
+    assert_eq!(of(&window, first), None);
+
+    window.claude(done, Working, "s-1");
+    window.claude(done, Done, "s-1");
+    window.claude(asks, Working, "s-2");
+    window.claude(asks, Waiting, "s-2");
+    assert_eq!(window.app.tabs[&done].marker(), Marker::Finished);
+    assert_eq!(window.app.tabs[&asks].marker(), Marker::Asking);
+    assert!(window.shows("◆") && window.shows("!"));
+    window.picture("attention");
+
+    // The one that asks goes first. A look is not an answer: a key is.
+    window.ask(Message::NextAttention);
+    assert_eq!(window.app.active, Some(asks));
+    assert_eq!(of(&window, asks), Some(Asking));
+    window.step(simulator::typewrite("y").collect());
+    assert_eq!(of(&window, asks), None);
+    window.ask(Message::NextAttention);
+    assert_eq!(window.app.active, Some(done));
+    assert_eq!(of(&window, done), None);
+    window.ask(Message::NextAttention);
+    assert_eq!(window.app.active, Some(done));
+
+    // In another program, the user does not see the tab on screen.
+    window.ask(Message::WindowFocus(false));
+    window.claude(done, Working, "s-1");
+    window.claude(done, Done, "s-1");
+    assert_eq!(of(&window, done), Some(Finished));
+    window.ask(Message::WindowFocus(true));
+    assert_eq!(of(&window, done), None);
+}
+
+#[test]
+fn an_answer_that_lk_reads_or_that_sleeps_keeps_the_right_mark() {
+    use attention::Attention::Finished;
+    use lkterm_ipc::AgentEvent::Done;
+
+    let mut window = with_fake_shell("attention-lk");
+    let id = window.open_shell("filha");
+    window.claude(id, Done, "s-1");
+    assert_eq!(window.app.tabs[&id].attention, Some(Finished));
+
+    // The tab falls asleep by itself: the answer is still not seen.
+    window
+        .app
+        .sleep_idle(Instant::now() + std::time::Duration::from_secs(3600));
+    assert_eq!(window.state(id), NodeState::Sleeping);
+    assert_eq!(window.app.tabs[&id].attention, Some(Finished));
+
+    // Another Claude reads it.
+    window.lk(Request::Read { id, lines: None });
+    assert_eq!(window.app.tabs[&id].attention, None);
+}
+
+#[test]
+fn the_search_marks_the_text_and_goes_through_it() {
+    use iced_term::{Found, Step};
+
+    let mut window = with_fake_shell("search");
+    let id = window.open_shell("logs");
+    window.ask(Message::Select(id));
+    window.lk(Request::Send {
+        id,
+        text: "printf 'ZEBRA um\\nnada\\nzebra dois\\n'; seq 1 100; echo fim-$((1+1))\n"
+            .to_string(),
+    });
+    window.wait_for(id, "fim-2");
+
+    window.ask(Message::Search(search::Message::Open));
+    assert!(window.has_focus(view::search::field()));
+    window.step(simulator::typewrite("zebra").collect());
+    let found = |window: &Window| window.app.search.as_ref().unwrap().found;
+    // The line that the shell got has the two words too.
+    let total = found(&window).total;
+    assert!(total >= 2, "{total}");
+    assert_eq!(
+        found(&window),
+        Found {
+            current: total,
+            total
+        }
+    );
+    assert_eq!(window.app.tabs[&id].term.selection(), "zebra");
+    window.picture("search");
+
+    let press = |window: &mut Window, key, modifiers, status| {
+        if let Some(message) = search::events(named(key, modifiers), status, window::Id::unique()) {
+            window.ask(message);
+        }
+    };
+    let none = keyboard::Modifiers::empty();
+    press(&mut window, Named::Enter, none, event::Status::Ignored);
+    assert_eq!(found(&window).current, total - 1);
+    assert_eq!(window.app.tabs[&id].term.selection(), "ZEBRA");
+    press(
+        &mut window,
+        Named::Enter,
+        keyboard::Modifiers::SHIFT,
+        event::Status::Ignored,
+    );
+    assert_eq!(found(&window).current, total);
+    // Enter in the terminal is for its program.
+    press(&mut window, Named::Enter, none, event::Status::Captured);
+    assert_eq!(found(&window).current, total);
+    // New output does not lose the place.
+    window.lk(Request::Send {
+        id,
+        text: "seq 1 50; echo mais-$((1+1))\n".to_string(),
+    });
+    window.wait_for(id, "mais-2");
+    window.ask(Message::Search(search::Message::Step(Step::Up)));
+    assert_eq!(found(&window).current, total - 1);
+
+    press(&mut window, Named::Escape, none, event::Status::Captured);
+    assert!(window.app.search.is_none());
+    assert_eq!(window.keys(), [Keys::Terminal(id)]);
+}
+
+#[test]
+fn the_palette_goes_to_a_tab_and_runs_an_action() {
+    let mut window = Window::with_tabs(&["um", "servidor", "banco"]);
+    let first = window.app.active.unwrap();
+    let none = keyboard::Modifiers::empty();
+    let press = |window: &mut Window, key| {
+        let ignored = event::Status::Ignored;
+        let message = palette::events(named(key, none), ignored, window::Id::unique());
+        window.ask(message.unwrap());
+    };
+
+    window.ask(Message::Palette(palette::Message::Toggle));
+    assert!(window.has_focus(view::palette::field()));
+    // The first line is the first of the other tabs.
+    press(&mut window, Named::ArrowDown);
+    window.picture("palette");
+    press(&mut window, Named::Enter);
+    assert_eq!(window.title(window.app.active.unwrap()), "banco");
+    assert!(window.app.palette.is_none());
+
+    window.ask(Message::Palette(palette::Message::Toggle));
+    window.step(simulator::typewrite("renom").collect());
+    assert!(window.shows("Renomear a aba"));
+    press(&mut window, Named::Enter);
+    assert_eq!(window.keys(), [Keys::Field]);
+    window.ask(Message::Cancel);
+
+    // A press on a line works too. Escape gives the keys back.
+    window.ask(Message::Palette(palette::Message::Toggle));
+    window.step(simulator::typewrite("um").collect());
+    window.ask(Message::Palette(palette::Message::Run(Some(0))));
+    window.ask(Message::Palette(palette::Message::Toggle));
+    assert_eq!(window.app.active, Some(first));
+    press(&mut window, Named::Escape);
+    assert_eq!(window.keys(), [Keys::Terminal(first)]);
+    // So does another action of the window.
+    window.ask(Message::Palette(palette::Message::Toggle));
+    window.ask(Message::Zoom(Zoom::In));
+    assert_eq!(window.keys(), [Keys::Terminal(first)]);
+}
+
+#[test]
+fn a_closed_tab_opens_again_with_its_children_and_its_claude() {
+    use lkterm_ipc::AgentEvent::Done;
+
+    let mut window = with_fake_shell("reopen");
+    let mother = window.open_shell("mae");
+    let child = window
+        .app
+        .open(
+            Some(mother),
+            0,
+            window.app.profiles[0].launch(&[], Some("/tmp")),
+            Some("filha".to_string()),
+            false,
+        )
+        .unwrap();
+    window.wait_for(child, "started:");
+    window.claude(child, Done, "s-9");
+
+    window.ask(Message::Close(child));
+    window.ask(Message::Close(mother));
+    assert_eq!(window.tree().len(), 1);
+
+    window.ask(Message::Reopen);
+    let mother = window.app.active.unwrap();
+    assert_eq!(window.title(mother), "mae");
+    window.ask(Message::Reopen);
+    let child = window.app.active.unwrap();
+    assert_eq!(window.title(child), "filha");
+    // Its mother has another number now, and it finds her.
+    assert_eq!(window.app.tree.parent(child), Some(mother));
+    window.wait_for(child, "started:-c claude --resume s-9;");
+
+    // Closed together, they come back together.
+    window.ask(Message::Close(mother));
+    window.ask(Message::Reopen);
+    assert_eq!(window.tree().len(), 3);
+    let mother = window.app.active.unwrap();
+    assert!(window.app.tree.has_children(mother));
+    assert_eq!(window.keys(), [Keys::Terminal(mother)]);
+
+    // `lk close` is not the user, and there is nothing more to open.
+    window.lk(Request::Close { id: mother });
+    window.ask(Message::Reopen);
+    assert_eq!(window.tree().len(), 1);
+}
+
+#[test]
+fn a_path_in_a_tab_gives_the_address_of_its_file() {
+    let dir = std::env::temp_dir().join(format!("lkterm-test-links-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("src/a b.rs"), "").unwrap();
+    std::fs::write(dir.join("src/app.rs"), "").unwrap();
+    let dir = dir.to_string_lossy().into_owned();
+
+    let mut window = Window::with_tabs(&["um"]);
+    let launch = window.app.profiles[0].launch(&[], Some(&dir));
+    let id = window.app.open(None, 0, launch, None, false).unwrap();
+
+    assert_eq!(
+        window.app.file_url(id, "src/app.rs:120:5"),
+        Some(format!("vscode://file{dir}/src/app.rs:120:5"))
+    );
+    assert_eq!(window.app.file_url(id, "src/nada.rs:1"), None);
+    // A directory is not a file.
+    assert_eq!(window.app.file_url(id, "./src"), None);
 }

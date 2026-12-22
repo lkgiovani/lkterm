@@ -9,6 +9,7 @@ use iced_term::settings::{FontSettings, Settings, ThemeSettings};
 use iced_term::{AlacrittyEvent, BackendCommand, Terminal};
 use lkterm_ipc::NodeState;
 
+use super::attention::Attention;
 use super::tab::Tab;
 use super::{App, Message, shortcut};
 use crate::data::launch::Launch;
@@ -132,6 +133,11 @@ impl App {
             }
         }
         self.active = Some(id);
+        self.attention_seen();
+        // The search was for the tab that was on screen.
+        if self.search.as_ref().is_some_and(|search| search.tab != id) {
+            self.end_search();
+        }
         // The menu was for the tab that was on screen.
         self.menu = None;
         // The user asked for a tab, so the tab takes the place of the
@@ -150,7 +156,16 @@ impl App {
 
     /// Closes a tab and all tabs below it. The window stays open without
     /// tabs: it then shows how to open one.
+    ///
+    /// The window remembers them: the user can open them again.
     pub(super) fn close(&mut self, id: NodeId) -> Task<Message> {
+        self.remember(id);
+        self.close_branch(id)
+    }
+
+    /// Closes a tab and all tabs below it, and does not remember them. `lk`
+    /// closes the tabs of an agent this way.
+    pub(super) fn close_branch(&mut self, id: NodeId) -> Task<Message> {
         if !self.tree.contains(id) {
             return Task::none();
         }
@@ -170,6 +185,9 @@ impl App {
                 .is_some_and(|rename| rename.id == removed)
             {
                 self.rename = None;
+            }
+            if self.search.as_ref().is_some_and(|s| s.tab == removed) {
+                self.search = None;
             }
             if self.moving == Some(removed) {
                 self.moving = None;
@@ -209,7 +227,12 @@ impl App {
                 tab.unread = !is_shown;
             }
             // A key of the user.
-            BackendCommand::Write(_) => tab.touched = Instant::now(),
+            BackendCommand::Write(_) => {
+                tab.touched = Instant::now();
+                if tab.attention == Some(Attention::Asking) {
+                    tab.attention = None;
+                }
+            }
             BackendCommand::ProcessAlacrittyEvent(AlacrittyEvent::ChildExit(code)) => {
                 tab.exit_code = Some(*code);
             }
@@ -223,6 +246,7 @@ impl App {
             Action::Shutdown => return self.on_exit(id),
             Action::ChangeTitle(title) => tab.retitle(&title),
             Action::ResetTitle => tab.retitle(""),
+            Action::OpenFile(text) => self.open_file(id, &text),
             Action::Ignore => {}
         }
 
@@ -255,6 +279,7 @@ impl App {
         let Some(tab) = self.tabs.get_mut(&id) else {
             return Task::none();
         };
+        tab.attention = None;
         // A Claude that ended with an error and without the end of its
         // session was stopped from outside, for example by `wsl --shutdown`.
         // The tab sleeps: it can start the conversation again. A shell that

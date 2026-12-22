@@ -23,6 +23,9 @@ use iced_graphics::core::widget::{tree, Tree};
 use iced_graphics::core::Widget;
 use iced_graphics::geometry::Stroke;
 
+/// The background of a match of the search.
+const MATCH_BACKGROUND: Color = Color::from_rgb(0.42, 0.33, 0.06);
+
 pub struct TerminalView<'a> {
     term: &'a Terminal,
     /// False: the view only draws. Keys and the mouse do nothing in it.
@@ -616,6 +619,15 @@ impl Widget<Event, Theme, iced::Renderer> for TerminalView<'_> {
                         .is_some_and(|r| r.contains(indexed.point))
                 {
                     std::mem::swap(&mut fg, &mut bg);
+                }
+                // lkterm: a match of the search. The selected one keeps the
+                // colors of the selection.
+                else if content
+                    .matches
+                    .iter()
+                    .any(|found| found.contains(&indexed.point))
+                {
+                    bg = MATCH_BACKGROUND;
                 }
 
                 // Batch draw backgrounds: skip default background (container already paints it)

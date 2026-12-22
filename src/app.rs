@@ -3,8 +3,11 @@
 //! The parts with one job each are in the modules below.
 
 mod arrange;
+mod attention;
 mod icon;
+pub mod palette;
 mod remote;
+pub mod search;
 pub mod settings;
 mod shortcut;
 mod sleep;
@@ -29,13 +32,14 @@ use iced::{
 use iced_term::{BackendCommand, TerminalView};
 use lkterm_ipc::NodeState;
 
+use crate::data::file_link::FileLink;
 use crate::data::install::Install;
 use crate::data::launch::StartArgs;
 use crate::data::prefs::{self, Prefs, SIDEBAR_DEFAULT, Zoom};
 use crate::data::profile::{self, Profile};
 use crate::data::split::{Group, Side, Splits};
 use crate::data::tree::{NodeId, Tree};
-use crate::data::workspace::Store;
+use crate::data::workspace::{SavedTab, Store};
 use crate::theme::ui;
 use crate::view::menu::{self, Menu, Target};
 use crate::view::sidebar::{self, DropMark, Entry};
@@ -44,6 +48,7 @@ use crate::view::{self};
 use crate::widget::drag_area::Zone;
 use crate::widget::drop_layer::{Edge, drop_layer};
 use remote::Call;
+use search::Search;
 use settings::Settings;
 use tab::Tab;
 use workspace::{Naming, Workspace};
@@ -179,6 +184,14 @@ pub enum Message {
     SleepCheck,
     /// The window of the program is on screen.
     WindowOpened(window::Id),
+    /// The window got the focus, or lost it.
+    WindowFocus(bool),
+    /// Show the next tab whose Claude needs the user.
+    NextAttention,
+    /// Open the tab that closed last again.
+    Reopen,
+    Search(search::Message),
+    Palette(palette::Message),
 }
 
 pub struct App {
@@ -220,6 +233,15 @@ pub struct App {
     /// The Claude accounts of the configuration file: each name with its
     /// variables.
     accounts: BTreeMap<String, BTreeMap<String, String>>,
+    /// The window has the focus of the system.
+    focused: bool,
+    /// The search in the tab on screen, while its field is open.
+    search: Option<Search>,
+    /// The command palette, while it is open.
+    palette: Option<palette::Palette>,
+    /// The tabs that closed, each with the tabs below it. The last one is
+    /// the first to open again.
+    closed: Vec<Vec<SavedTab>>,
 }
 
 /// A tab on its way to another place of the tree.
@@ -286,6 +308,10 @@ impl App {
             store: if cfg!(test) { None } else { Store::of_user() },
             workspace_names: Vec::new(),
             accounts,
+            focused: true,
+            search: None,
+            palette: None,
+            closed: Vec::new(),
         };
         app.refresh_workspaces();
 
@@ -364,9 +390,14 @@ impl App {
 
     /// Does what the message asks. Then the workspace keeps the tabs.
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        let had_field = self.search.is_some() || self.palette.is_some();
         let task = self.handle(message);
         self.autosave();
 
+        // A field that closed had the keys.
+        if had_field && self.search.is_none() && self.palette.is_none() {
+            return task.chain(self.focus_active());
+        }
         task
     }
 
@@ -380,6 +411,7 @@ impl App {
                 | Message::Ipc(_)
                 | Message::Pasted(_)
                 | Message::WindowOpened(_)
+                | Message::WindowFocus(_)
                 | Message::SleepCheck
                 | Message::Settings(
                     settings::Message::Checked(_) | settings::Message::Installed(_)
@@ -390,6 +422,9 @@ impl App {
         let mut closed_menu = None;
         if from_user {
             closed_menu = self.menu.take();
+            if !matches!(message, Message::Palette(_)) {
+                self.palette = None;
+            }
             // An action ends the rename and the move too. The actions that
             // are a step of one of them do not end that one.
             if !matches!(message, Message::RenameInput(_) | Message::RenameSubmit) {
@@ -575,6 +610,17 @@ impl App {
                 Task::none()
             }
             Message::WindowOpened(id) => icon::set(id),
+            Message::WindowFocus(focused) => {
+                self.focused = focused;
+                if focused {
+                    self.attention_seen();
+                }
+                Task::none()
+            }
+            Message::NextAttention => self.next_attention(),
+            Message::Reopen => self.reopen(),
+            Message::Search(message) => self.on_search(message),
+            Message::Palette(message) => self.on_palette(message),
         }
     }
 
@@ -638,8 +684,11 @@ impl App {
         // of a tab and a drag own the mouse and the keys while they are in
         // use.
         let modal = self.rename.is_some() || self.moving.is_some() || self.naming.is_some();
-        let inert =
-            self.sidebar_drag.is_some() || self.menu.is_some() || modal || self.drag.is_some();
+        let inert = self.palette.is_some()
+            || self.sidebar_drag.is_some()
+            || self.menu.is_some()
+            || modal
+            || self.drag.is_some();
         let shown = if self.settings.open {
             None
         } else {
@@ -656,7 +705,7 @@ impl App {
                 &self.settings,
                 &self.profiles,
                 self.default_profile(),
-                self.prefs.sleep_after,
+                &self.prefs,
                 &self.workspace_names,
                 self.workspace
                     .as_ref()
@@ -722,6 +771,9 @@ impl App {
             };
             layers = layers.push(menu::view(menu, &self.profiles, workspaces));
         }
+        if let Some(palette) = &self.palette {
+            layers = layers.push(view::palette::view(palette));
+        }
 
         layers.into()
     }
@@ -736,6 +788,7 @@ impl App {
             Subscription::run(remote::calls).map(|call| Message::Ipc(Box::new(call))),
             event::listen_with(shortcut::shortcut),
             event::listen_with(file_drops),
+            event::listen_with(attention::focus_events),
             window::open_events().map(Message::WindowOpened),
         ];
         if self.prefs.sleep_after().is_some() {
@@ -746,7 +799,9 @@ impl App {
         if self.sidebar_drag.is_some() {
             events.push(event::listen_with(edge_drag));
         }
-        if self.menu.is_some() {
+        if self.palette.is_some() {
+            events.push(event::listen_with(palette::events));
+        } else if self.menu.is_some() {
             events.push(event::listen_with(menu_events));
         } else if self.drag.is_some() {
             events.push(event::listen_with(drag_events));
@@ -754,14 +809,26 @@ impl App {
             events.push(event::listen_with(cancel_events));
         } else if self.settings.open {
             events.push(event::listen_with(settings_events));
+        } else if self.search.is_some() {
+            events.push(event::listen_with(search::events));
         }
 
         Subscription::batch(terminals.chain(events))
     }
 
-    /// The terminal of one tab. A sleeping tab shows its last text, and a
-    /// note with a button that wakes it up.
+    /// The terminal of one tab, with the field of the search when it is
+    /// open for this tab.
     fn terminal(&self, id: NodeId, inert: bool) -> Element<'_, Message> {
+        let terminal = self.bare_terminal(id, inert);
+        match &self.search {
+            Some(search) if search.tab == id => stack![terminal, view::search::view(search)].into(),
+            _ => terminal,
+        }
+    }
+
+    /// A sleeping tab shows its last text, and a note with a button that
+    /// wakes it up.
+    fn bare_terminal(&self, id: NodeId, inert: bool) -> Element<'_, Message> {
         match self.tabs.get(&id) {
             Some(tab) if tab.is_asleep() => stack![
                 TerminalView::show_inert(&tab.term).map(Message::Terminal),
@@ -913,6 +980,29 @@ impl App {
         {
             tab.term.paste(&text);
         }
+    }
+
+    /// Opens in VS Code the file that tab `id` shows as `text`. Nothing
+    /// happens when there is no such file.
+    fn open_file(&self, id: NodeId, text: &str) {
+        if let Some(url) = self.file_url(id, text) {
+            let _ = open::that_detached(url);
+        }
+    }
+
+    /// A program prints a path from its own directory: the one of Claude,
+    /// or the one of the shell.
+    fn file_url(&self, id: NodeId, text: &str) -> Option<String> {
+        let tab = self.tabs.get(&id)?;
+        let claude = tab.agents.latest().and_then(|session| session.cwd.clone());
+        let dirs: Vec<String> = [claude, tab.term.cwd(), tab.launch.dir.clone()]
+            .into_iter()
+            .flatten()
+            .collect();
+
+        self.profiles
+            .get(tab.profile)?
+            .editor_url(&FileLink::parse(text), &dirs)
     }
 
     /// Writes the path of a dropped file into the tab on screen, as a

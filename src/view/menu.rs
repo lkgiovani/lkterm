@@ -6,7 +6,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, Point, Shadow, Size, Vector};
 
-use crate::app::{Message, workspace};
+use crate::app::{Message, search, workspace};
 use crate::data::profile::{Profile, SHORTCUTS as PROFILE_SHORTCUTS};
 use crate::data::split::Side;
 use crate::data::tree::NodeId;
@@ -140,6 +140,11 @@ fn lines(menu: &Menu, profiles: &[Profile]) -> Vec<Line> {
             let mut lines = vec![
                 item("Copiar", "Ctrl+Shift+C", can_copy.then_some(Message::Copy)),
                 item("Colar", "Ctrl+Shift+V", Some(Message::Paste)),
+                item(
+                    "Buscar",
+                    "Ctrl+Shift+F",
+                    Some(Message::Search(search::Message::Open)),
+                ),
                 Line::Separator,
             ];
             lines.extend(split_new(None));
@@ -611,6 +616,7 @@ mod tests {
             [
                 "Copiar",
                 "Colar",
+                "Buscar",
                 "Dividir à direita",
                 "Dividir abaixo",
                 "Renomear aba",
@@ -624,6 +630,7 @@ mod tests {
             [
                 "Copiar -",
                 "Colar",
+                "Buscar",
                 "Dividir à direita",
                 "Dividir abaixo",
                 "Tirar da divisão",

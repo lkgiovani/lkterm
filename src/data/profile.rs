@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use super::file_link::FileLink;
 use super::launch::{Launch, program_name};
 
 /// How a tab of WSL starts a program.
@@ -171,6 +172,44 @@ impl Profile {
             Kind::Native { .. } => sh_word(&path),
             Kind::Wsl { .. } => sh_word(&linux_path(&path)),
         }
+    }
+}
+
+impl Profile {
+    /// The address that opens a file in VS Code, for a path that a program
+    /// of this profile printed. The first of `dirs` with the file counts.
+    /// `None`: there is no such file.
+    pub fn editor_url(&self, link: &FileLink, dirs: &[String]) -> Option<String> {
+        let (link, home, distro) = match &self.kind {
+            Kind::Native { .. } => {
+                let home = std::env::home_dir().map(|home| home.to_string_lossy().into_owned());
+                (link.clone(), home, None)
+            }
+            Kind::Wsl { distro } => {
+                let link = FileLink {
+                    path: linux_path(&link.path),
+                    ..link.clone()
+                };
+                // The home of the user in WSL, from a directory in it.
+                let home = dirs.iter().find_map(|dir| {
+                    let user = dir.strip_prefix("/home/")?.split('/').next()?;
+                    Some(format!("/home/{user}"))
+                });
+                (link, home, Some(distro.as_str()))
+            }
+        };
+
+        link.candidates(dirs, home.as_deref())
+            .into_iter()
+            .find(|path| match distro {
+                // Windows sees the files of WSL in this share.
+                Some(distro) => {
+                    let share = format!(r"\\wsl.localhost\{distro}{}", path.replace('/', r"\"));
+                    Path::new(&share).is_file()
+                }
+                None => Path::new(path).is_file(),
+            })
+            .map(|path| link.editor_url(&path, distro))
     }
 }
 

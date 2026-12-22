@@ -12,6 +12,7 @@ use iced_term::BackendCommand;
 use lkterm_ipc::{NodeInfo, NodeState, Position, Request, Response, Spawn};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
+use super::attention::Attention;
 use super::{App, Message};
 use crate::data::profile;
 use crate::data::tree::NodeId;
@@ -80,6 +81,13 @@ impl App {
             && let Some(tab) = self.tabs.get_mut(id)
         {
             tab.touched = Instant::now();
+            // Someone reads the answer, or gives one.
+            if !matches!(request, Request::Status { .. }) {
+                let answers = matches!(request, Request::Send { .. });
+                tab.attention = tab
+                    .attention
+                    .filter(|attention| *attention == Attention::Asking && !answers);
+            }
         }
 
         match request {
@@ -135,7 +143,7 @@ impl App {
             },
             Request::Close { id } => {
                 if self.tree.contains(id) {
-                    (Response::Done, self.close(id))
+                    (Response::Done, self.close_branch(id))
                 } else {
                     (unknown_tab(id), Task::none())
                 }
@@ -195,7 +203,10 @@ impl App {
                 let profiles = self.profiles.iter().map(|p| p.name.clone()).collect();
                 (Response::Profiles { profiles }, Task::none())
             }
-            Request::Agent { id, report } => (done(self.on_agent(id, report)), Task::none()),
+            Request::Agent { id, report } => match self.on_agent(id, report) {
+                Ok(task) => (Response::Done, task),
+                Err(message) => (Response::Error { message }, Task::none()),
+            },
             Request::Sleep { id, branch: false } => (done(self.sleep(id)), Task::none()),
             Request::Sleep { id, branch: true } => {
                 (done(self.sleep_branch(id).map(|_| ())), Task::none())

@@ -4,7 +4,7 @@ use iced::widget::{button, column, container, row, scrollable, space, text};
 use iced::{Alignment, Background, Border, Color, Element, Length};
 
 use crate::app::settings::{Message, Settings, Update};
-use crate::data::prefs::SLEEP_CHOICES;
+use crate::data::prefs::{Prefs, SLEEP_CHOICES};
 use crate::data::profile::Profile;
 use crate::data::update::Version;
 use crate::theme::ui;
@@ -13,13 +13,12 @@ use crate::theme::ui;
 const WIDTH: f32 = 620.0;
 
 /// `default_profile` is the position, in `profiles`, of the profile that a
-/// new tab starts with. `sleep_after` is the minutes before a tab with
-/// Claude sleeps, 0 for never.
+/// new tab starts with.
 pub fn view<'a>(
     settings: &'a Settings,
     profiles: &'a [Profile],
     default_profile: usize,
-    sleep_after: u32,
+    prefs: &Prefs,
     workspaces: &'a [String],
     current: Option<&'a str>,
 ) -> Element<'a, Message> {
@@ -33,7 +32,8 @@ pub fn view<'a>(
     let page = column![
         header,
         section("terminal padrão", terminal(profiles, default_profile)),
-        section("abas do claude", sleep(sleep_after)),
+        section("abas do claude", sleep(prefs.sleep_after)),
+        section("avisos do claude", alerts(prefs.alerts)),
         section("workspaces", workspace_list(workspaces, current)),
         section("versão", version(settings)),
         section("atualização", update(settings)),
@@ -98,6 +98,28 @@ fn sleep<'a>(sleep_after: u32) -> Element<'a, Message> {
              dormir agora."
         ),
         row(choices).spacing(8).wrap(),
+    ]
+    .spacing(10)
+    .into()
+}
+
+/// Turns the flash of the taskbar icon on and off.
+fn alerts<'a>(on: bool) -> Element<'a, Message> {
+    let choice = |label: &'a str, value| {
+        let kind = if value == on {
+            Kind::Chosen
+        } else {
+            Kind::Normal
+        };
+        action(label, kind, Some(Message::Alerts(value)))
+    };
+
+    column![
+        note(
+            "O ícone pisca na barra de tarefas quando o Claude termina ou espera uma resposta \
+             sua, e o lkterm está sem foco. As marcas na árvore aparecem sempre."
+        ),
+        row![choice("Piscar", true), choice("Não piscar", false)].spacing(8),
     ]
     .spacing(10)
     .into()

@@ -26,8 +26,11 @@ impl App {
     /// the full area, is a new widget: it does not have the keys.
     pub(super) fn focus_active(&self) -> Task<Message> {
         // The field for a title has the keys while it is open.
-        if self.rename.is_some() {
+        if self.rename.is_some() || self.naming.is_some() || self.palette.is_some() {
             return Task::none();
+        }
+        if self.search.is_some() && !self.settings.open {
+            return iced::widget::operation::focus(crate::view::search::field());
         }
 
         match self.active.and_then(|id| self.tabs.get(&id)) {

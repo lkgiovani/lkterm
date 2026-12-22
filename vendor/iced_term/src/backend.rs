@@ -1,5 +1,6 @@
 use crate::actions::Action;
 use crate::pty::Drained;
+use crate::search::{self, Found, Step};
 use crate::settings::BackendSettings;
 use alacritty_terminal::event::{
     Event, EventListener, Notify, OnResize, WindowSize,
@@ -146,6 +147,12 @@ pub struct Backend {
     last_content: RenderableContent,
     wakeup_pending: Arc<AtomicBool>,
     pub(crate) url_regex: RegexSearch,
+    /// lkterm: finds the paths of files.
+    file_regex: RegexSearch,
+    /// The hovered link is the path of a file, not a URL.
+    hovers_file: bool,
+    /// What the user looks for. Its matches on screen are marked.
+    search: Option<RegexSearch>,
 }
 
 impl Backend {
@@ -226,6 +233,9 @@ impl Backend {
             last_content: initial_content,
             wakeup_pending,
             url_regex: RegexSearch::new(URL_REGEX).expect("invalid url regexp"),
+            file_regex: search::file_regex(),
+            hovers_file: false,
+            search: None,
         };
 
         (backend, event_proxy)
@@ -285,7 +295,7 @@ impl Backend {
                 self.update_selection(&mut term, x, y);
             },
             Command::ProcessLink(link_action, point) => {
-                self.process_link_action(&term, link_action, point);
+                action = self.process_link_action(&term, link_action, point);
             },
             Command::MouseReport(button, modifiers, point, pressed) => {
                 self.process_mouse_report(button, modifiers, point, pressed);
@@ -300,7 +310,7 @@ impl Backend {
         terminal: &Term<EventProxy>,
         link_action: LinkAction,
         point: Point,
-    ) {
+    ) -> Action {
         match link_action {
             LinkAction::Hover => {
                 self.last_content.hovered_hyperlink = self.regex_match_at(
@@ -308,17 +318,26 @@ impl Backend {
                     point,
                     &mut self.url_regex.clone(),
                 );
+                self.hovers_file = false;
+                if self.last_content.hovered_hyperlink.is_none() {
+                    self.last_content.hovered_hyperlink = self.regex_match_at(
+                        terminal,
+                        point,
+                        &mut self.file_regex.clone(),
+                    );
+                    self.hovers_file = true;
+                }
             },
             LinkAction::Clear => {
                 self.last_content.hovered_hyperlink = None;
             },
-            LinkAction::Open => {
-                self.open_link(terminal);
-            },
+            LinkAction::Open => return self.open_link(terminal),
         };
+
+        Action::default()
     }
 
-    fn open_link(&self, terminal: &Term<EventProxy>) {
+    fn open_link(&self, terminal: &Term<EventProxy>) -> Action {
         if let Some(range) = &self.last_content.hovered_hyperlink {
             let start = range.start();
             let end = range.end();
@@ -332,8 +351,25 @@ impl Backend {
                 }
             }
 
+            if self.hovers_file {
+                return Action::OpenFile(url);
+            }
             // A link that fails to open must not close the terminal.
             let _ = open::that(url);
+        }
+
+        Action::default()
+    }
+
+    /// Looks for `text` and selects one match. An empty text ends the
+    /// search: the marks go away, and the selection stays.
+    pub fn search(&mut self, text: &str, step: Step) -> Found {
+        self.search = search::regex_of(text);
+        let term = self.term.clone();
+        let mut term = term.lock();
+        match &mut self.search {
+            Some(regex) => search::go(&mut term, regex, step),
+            None => Found::default(),
         }
     }
 
@@ -585,6 +621,10 @@ impl Backend {
     fn internal_sync(&mut self, terminal: &mut Term<EventProxy>) {
         self.last_content.snapshot(terminal);
         self.last_content.terminal_size = self.size;
+        self.last_content.matches = match &mut self.search {
+            Some(regex) => visible_regex_match_iter(terminal, regex).collect(),
+            None => Vec::new(),
+        };
     }
 
     pub fn renderable_content(&self) -> &RenderableContent {
@@ -664,6 +704,8 @@ pub struct RenderableContent {
     pub cursor_point: Point,
     pub hovered_hyperlink: Option<RangeInclusive<Point>>,
     pub selectable_range: Option<SelectionRange>,
+    /// The matches of the search that are on screen.
+    pub matches: Vec<Match>,
     pub cursor: Cell,
     pub terminal_mode: TermMode,
     pub terminal_size: TerminalSize,
@@ -698,6 +740,7 @@ impl Default for RenderableContent {
             cursor_point: Point::default(),
             hovered_hyperlink: None,
             selectable_range: None,
+            matches: Vec::new(),
             cursor: Cell::default(),
             terminal_mode: TermMode::empty(),
             terminal_size: TerminalSize::default(),

@@ -2,6 +2,7 @@ use crate::actions::Action;
 use crate::backend;
 use crate::bindings::{Binding, BindingAction, BindingsLayout, InputKind};
 use crate::font::TermFont;
+use crate::search::{Found, Step};
 use crate::settings::{FontSettings, Settings, ThemeSettings};
 use crate::theme::{ColorPalette, Theme};
 use crate::AlacrittyEvent;
@@ -127,6 +128,17 @@ impl Terminal {
     /// The selected text. It is empty when nothing is selected.
     pub fn selection(&self) -> String {
         self.backend.selectable_content()
+    }
+
+    /// Looks for `text` in the scrollback and on the screen, without regard
+    /// to case. It selects one match and scrolls to it. An empty text ends
+    /// the search.
+    pub fn search(&mut self, text: &str, step: Step) -> Found {
+        let found = self.backend.search(text, step);
+        self.backend.sync();
+        self.cache.clear();
+
+        found
     }
 
     /// Gives `text` to the program the way a paste from the clipboard does.

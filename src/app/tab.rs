@@ -5,6 +5,7 @@ use std::time::Instant;
 use iced_term::Terminal;
 use lkterm_ipc::NodeState;
 
+use super::attention::Attention;
 use crate::data::agent::{Agents, Session};
 use crate::data::launch::{self, Launch};
 use crate::view::sidebar::Marker;
@@ -27,6 +28,8 @@ pub(super) struct Tab {
     pub(super) last_output: Instant,
     /// The tab printed something while it was not on screen.
     pub(super) unread: bool,
+    /// The Claude of the tab needs the user.
+    pub(super) attention: Option<Attention>,
     /// Keep the tab after its program ends, so the result can be read.
     pub(super) keep_after_exit: bool,
     /// The Claude Code sessions in the tab, from the hooks of Claude.
@@ -61,6 +64,7 @@ impl Tab {
             exit_code: None,
             last_output: Instant::now(),
             unread: false,
+            attention: None,
             keep_after_exit,
             agents: Agents::default(),
             asleep: None,
@@ -97,6 +101,9 @@ impl Tab {
         match self.state {
             NodeState::Exited { code: Some(code) } if code != 0 => Marker::Failed,
             NodeState::Exited { .. } => Marker::Done,
+            // It also wins over the sleep: the user did not see the answer.
+            _ if self.attention == Some(Attention::Asking) => Marker::Asking,
+            _ if self.attention == Some(Attention::Finished) => Marker::Finished,
             NodeState::Sleeping => Marker::Sleeping,
             NodeState::Running if self.unread => Marker::Unread,
             NodeState::Running => Marker::Running,

@@ -31,6 +31,8 @@ pub struct Prefs {
     /// Minutes that a tab with Claude waits, out of sight, before it
     /// sleeps. 0: it never sleeps by itself.
     pub sleep_after: u32,
+    /// The icon in the taskbar flashes when a Claude needs the user.
+    pub alerts: bool,
     /// The workspace that a window opens when it starts without one.
     pub last_workspace: Option<String>,
 }
@@ -42,6 +44,7 @@ impl Default for Prefs {
             zoom: ZOOM_DEFAULT,
             default_profile: None,
             sleep_after: SLEEP_DEFAULT,
+            alerts: true,
             last_workspace: None,
         }
     }
@@ -188,6 +191,7 @@ mod tests {
                 zoom: 3.0,
                 default_profile: None,
                 sleep_after: SLEEP_DEFAULT,
+                alerts: true,
                 last_workspace: None,
             }
         );
@@ -209,6 +213,7 @@ mod tests {
             zoom: 1.21,
             default_profile: Some("Ubuntu".to_string()),
             sleep_after: 60,
+            alerts: false,
             last_workspace: Some("trabalho".to_string()),
         };
         let text = serde_json::to_string(&prefs).unwrap();

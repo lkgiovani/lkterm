@@ -54,8 +54,9 @@ impl Agents {
                     busy: false,
                 });
             }
-            AgentEvent::Working | AgentEvent::Done => {
-                let busy = event == AgentEvent::Working;
+            AgentEvent::Working | AgentEvent::Waiting | AgentEvent::Done => {
+                // A Claude that asks something is in the middle of its work.
+                let busy = event != AgentEvent::Done;
                 match self.sessions.iter_mut().find(|session| session.id == id) {
                     Some(session) => session.busy = busy,
                     // A Claude that started before its hooks were set.
@@ -139,6 +140,8 @@ mod tests {
         agents.report(report(AgentEvent::Working, "a"));
         assert_eq!(resumable(&agents), None);
         assert!(agents.any());
+        agents.report(report(AgentEvent::Waiting, "a"));
+        assert_eq!(resumable(&agents), None);
         agents.report(report(AgentEvent::Done, "a"));
         assert_eq!(resumable(&agents), Some("a"));
         agents.report(report(AgentEvent::Ended, "a"));

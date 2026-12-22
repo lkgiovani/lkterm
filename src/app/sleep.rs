@@ -48,17 +48,22 @@ pub fn ticks() -> impl Stream<Item = Message> {
 
 impl App {
     /// A hook of the Claude in tab `id` reported a step.
-    pub(super) fn on_agent(&mut self, id: NodeId, report: AgentReport) -> Result<(), String> {
+    pub(super) fn on_agent(
+        &mut self,
+        id: NodeId,
+        report: AgentReport,
+    ) -> Result<Task<Message>, String> {
         let tab = self.tabs.get_mut(&id).ok_or_else(|| unknown(id))?;
         // A sleeping tab has no Claude that can report. A late report of
         // the Claude that the sleep ended changes nothing.
         if tab.state != NodeState::Running {
-            return Ok(());
+            return Ok(Task::none());
         }
+        let event = report.event;
         tab.agents.report(report);
         tab.touched = Instant::now();
 
-        Ok(())
+        Ok(self.attend(id, event))
     }
 
     /// Ends the program of a tab and keeps its text. Only a tab whose
@@ -81,6 +86,7 @@ impl App {
         tab.asleep = Some(session);
         tab.agents.clear();
         tab.unread = false;
+        tab.attention = None;
 
         Ok(())
     }
@@ -169,7 +175,13 @@ impl App {
             }
         }
         for id in tired {
+            // The user did not see this sleep. An answer that waits for a
+            // look still does.
+            let attention = self.tabs.get(&id).and_then(|tab| tab.attention);
             let _ = self.sleep(id);
+            if let Some(tab) = self.tabs.get_mut(&id) {
+                tab.attention = attention;
+            }
         }
     }
 }

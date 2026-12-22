@@ -97,6 +97,8 @@ pub enum AgentEvent {
     Started,
     /// The user sent a prompt. Claude works on it.
     Working,
+    /// Claude asks the user for something, such as a permission.
+    Waiting,
     /// Claude finished its answer and waits for the user.
     Done,
     /// The session ended.

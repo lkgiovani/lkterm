@@ -21,6 +21,9 @@ struct Input {
     session_id: String,
     #[serde(default)]
     cwd: Option<String>,
+    /// What a `Notification` is about.
+    #[serde(default)]
+    notification_type: Option<String>,
 }
 
 /// Reads the input of the hook and sends it to the window. Every failure
@@ -52,6 +55,15 @@ fn report(input: &str, env: impl Fn(&str) -> Option<String>) -> Option<AgentRepo
         "SessionStart" => AgentEvent::Started,
         "UserPromptSubmit" => AgentEvent::Working,
         "Stop" => AgentEvent::Done,
+        // Only the ones where Claude cannot go on without the user.
+        "Notification"
+            if matches!(
+                input.notification_type.as_deref(),
+                Some("permission_prompt" | "elicitation_dialog" | "elicitation_url_dialog")
+            ) =>
+        {
+            AgentEvent::Waiting
+        }
         "SessionEnd" => AgentEvent::Ended,
         _ => return None,
     };
@@ -97,6 +109,20 @@ mod tests {
             assert_eq!(report.session, "abc");
             assert_eq!(report.cwd.as_deref(), Some("/w"));
         }
+    }
+
+    #[test]
+    fn a_notification_counts_only_when_claude_waits() {
+        let event = |kind: &str| {
+            let input = format!(
+                r#"{{"hook_event_name":"Notification","session_id":"abc","notification_type":"{kind}"}}"#
+            );
+            report(&input, no_env).map(|report| report.event)
+        };
+
+        assert_eq!(event("permission_prompt"), Some(AgentEvent::Waiting));
+        assert_eq!(event("idle_prompt"), None);
+        assert_eq!(event("auth_success"), None);
     }
 
     #[test]

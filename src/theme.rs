@@ -28,6 +28,8 @@ pub mod ui {
     pub const PURPLE: Color = color!(0x613795);
     pub const GREEN: Color = color!(0x23d18b);
     pub const RED: Color = color!(0xf14c4c);
+    /// `terminal.ansiYellow`: something waits for the user.
+    pub const YELLOW: Color = color!(0xe5e510);
     pub const GRAY: Color = color!(0x8a8a8a);
 }
 

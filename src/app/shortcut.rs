@@ -6,7 +6,7 @@ use iced::{event, window};
 use iced_term::TermMode;
 use iced_term::bindings::{Binding, BindingAction, InputKind};
 
-use super::{Message, settings};
+use super::{Message, palette, search, settings};
 use crate::data::prefs::Zoom;
 use crate::data::profile::SHORTCUTS as PROFILE_SHORTCUTS;
 use crate::data::split::Side;
@@ -35,7 +35,7 @@ const DIGITS: [key::Code; PROFILE_SHORTCUTS] = [
 
 /// The tab shortcuts with a letter or an arrow: a key, pressed with
 /// Ctrl+Shift, and what it does.
-fn shortcuts() -> [(InputKind, Message); 11] {
+fn shortcuts() -> [(InputKind, Message); 15] {
     let letter = |letter: &str| InputKind::Char(letter.to_string());
     let new = |child| Message::New {
         profile: None,
@@ -54,6 +54,10 @@ fn shortcuts() -> [(InputKind, Message); 11] {
         (letter("o"), split(Side::Below)),
         (letter("r"), Message::Rename(None)),
         (letter("m"), Message::Move(None)),
+        (letter("a"), Message::NextAttention),
+        (letter("z"), Message::Reopen),
+        (letter("f"), Message::Search(search::Message::Open)),
+        (letter("p"), Message::Palette(palette::Message::Toggle)),
         (InputKind::KeyCode(Named::ArrowDown), Message::SelectNext),
         (InputKind::KeyCode(Named::ArrowUp), Message::SelectPrevious),
         (InputKind::KeyCode(Named::PageDown), shift(1)),

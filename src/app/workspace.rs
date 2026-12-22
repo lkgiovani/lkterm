@@ -22,6 +22,9 @@ use crate::view::sidebar;
 /// Where the menu of the workspaces opens: below the name in the tree.
 const MENU_PLACE: Point = Point::new(8.0, 30.0);
 
+/// The number of closed tabs that the window can open again.
+const CLOSED_LIMIT: usize = 20;
+
 pub struct Workspace {
     pub name: String,
     /// The Claude account of new tabs: a name of the configuration file.
@@ -113,24 +116,7 @@ impl App {
             .tree
             .flatten()
             .into_iter()
-            .filter_map(|(id, _)| {
-                let tab = self.tabs.get(&id)?;
-                let session = tab.asleep.as_ref().or_else(|| tab.agents.latest());
-
-                Some(SavedTab {
-                    id,
-                    parent: self.tree.parent(id),
-                    title: tab.fixed_title.clone(),
-                    profile: self.profiles[tab.profile].name.clone(),
-                    cwd: tab.term.cwd().or_else(|| tab.launch.dir.clone()),
-                    claude: session.map(|session| SavedClaude {
-                        session: session.id.clone(),
-                        cwd: session.cwd.clone(),
-                        env: session.env.clone(),
-                        alone: !tab.launch.shell,
-                    }),
-                })
-            })
+            .filter_map(|(id, _)| self.saved_tab(id))
             .collect();
 
         Saved {
@@ -141,6 +127,67 @@ impl App {
             tabs,
             splits: self.splits.layouts(),
             active: self.active,
+        }
+    }
+
+    /// What is needed to open tab `id` again.
+    fn saved_tab(&self, id: NodeId) -> Option<SavedTab> {
+        let tab = self.tabs.get(&id)?;
+        let session = tab.asleep.as_ref().or_else(|| tab.agents.latest());
+
+        Some(SavedTab {
+            id,
+            parent: self.tree.parent(id),
+            title: tab.fixed_title.clone(),
+            profile: self.profiles[tab.profile].name.clone(),
+            cwd: tab.term.cwd().or_else(|| tab.launch.dir.clone()),
+            claude: session.map(|session| SavedClaude {
+                session: session.id.clone(),
+                cwd: session.cwd.clone(),
+                env: session.env.clone(),
+                alone: !tab.launch.shell,
+            }),
+        })
+    }
+
+    /// Keeps a tab and the tabs below it, to open them again.
+    pub(super) fn remember(&mut self, id: NodeId) {
+        let branch: Vec<SavedTab> = self
+            .tree
+            .flatten()
+            .into_iter()
+            .filter(|&(tab, _)| self.tree.is_inside(tab, id))
+            .filter_map(|(tab, _)| self.saved_tab(tab))
+            .collect();
+        if branch.is_empty() {
+            return;
+        }
+        self.closed.push(branch);
+        if self.closed.len() > CLOSED_LIMIT {
+            self.closed.remove(0);
+        }
+    }
+
+    /// Opens the tab that closed last, with the tabs that were below it.
+    /// It goes below the same parent, or to the top level when that one is
+    /// gone. A Claude starts its conversation again.
+    pub(super) fn reopen(&mut self) -> Task<AppMessage> {
+        let Some(branch) = self.closed.pop() else {
+            return Task::none();
+        };
+        let parent = branch[0].parent.filter(|&id| self.tree.contains(id));
+        let ids = self.open_saved(&branch, parent);
+        // The tabs have new numbers. A child that closed before its mother
+        // finds her by the new one.
+        for closed in self.closed.iter_mut().filter_map(|tabs| tabs.first_mut()) {
+            if let Some(&new) = closed.parent.and_then(|old| ids.get(&old)) {
+                closed.parent = Some(new);
+            }
+        }
+
+        match ids.get(&branch[0].id) {
+            Some(&id) => self.select(id),
+            None => Task::none(),
         }
     }
 
@@ -181,11 +228,24 @@ impl App {
     /// Opens the tabs of a workspace, below the tabs that are there.
     /// Returns the tab that was on screen.
     pub(super) fn restore(&mut self, saved: &Saved) -> Option<NodeId> {
-        let mut ids: HashMap<NodeId, NodeId> = HashMap::new();
+        let ids = self.open_saved(&saved.tabs, None);
 
-        for tab in &saved.tabs {
-            // A tab whose parent did not open goes to the top level.
-            let parent = tab.parent.and_then(|old| ids.get(&old).copied());
+        for layout in &saved.splits {
+            if let Some(layout) = layout.map(&|old| ids.get(&old).copied()) {
+                self.splits.add(&layout);
+            }
+        }
+
+        saved.active.and_then(|old| ids.get(&old).copied())
+    }
+
+    /// Opens saved tabs. Gives the new id of each old one. A tab whose
+    /// parent did not open goes below `parent`.
+    fn open_saved(&mut self, tabs: &[SavedTab], parent: Option<NodeId>) -> HashMap<NodeId, NodeId> {
+        let mut ids = HashMap::new();
+
+        for tab in tabs {
+            let parent = tab.parent.and_then(|old| ids.get(&old).copied()).or(parent);
             // A profile that is gone, such as a removed distribution, gives
             // the default one. Its directory is of no use there.
             let (profile, cwd) = match profile::find(&self.profiles, &tab.profile) {
@@ -201,13 +261,7 @@ impl App {
             }
         }
 
-        for layout in &saved.splits {
-            if let Some(layout) = layout.map(&|old| ids.get(&old).copied()) {
-                self.splits.add(&layout);
-            }
-        }
-
-        saved.active.and_then(|old| ids.get(&old).copied())
+        ids
     }
 
     /// Opens the shell of a profile in a directory. A directory that the

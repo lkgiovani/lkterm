@@ -90,6 +90,10 @@ pub enum Marker {
     Done,
     /// Ended with another exit code.
     Failed,
+    /// Its Claude asks the user for something.
+    Asking,
+    /// Its Claude finished, and the user did not see it yet.
+    Finished,
     /// The program was ended to free the memory. It starts again when the
     /// user opens the tab.
     Sleeping,
@@ -180,6 +184,8 @@ fn item<'a>(entry: Entry, dragged: Option<NodeId>) -> Element<'a, Message> {
         Marker::Unread => ("●", ui::GREEN),
         Marker::Done => ("✓", ui::GRAY),
         Marker::Failed => ("✗", ui::RED),
+        Marker::Asking => ("!", ui::YELLOW),
+        Marker::Finished => ("◆", ui::GREEN),
         Marker::Sleeping => ("z", ui::TEXT_DIM),
     };
     let id = entry.id;
@@ -381,7 +387,8 @@ fn item_style(look: Look, status: button::Status) -> button::Style {
     }
 }
 
-fn rename_style() -> text_input::Style {
+/// The look of a field where the user types a name or a search.
+pub fn rename_style() -> text_input::Style {
     text_input::Style {
         background: Background::Color(ui::BACKGROUND),
         border: Border::default().rounded(3).color(ui::ACCENT).width(1),
