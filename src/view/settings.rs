@@ -33,7 +33,7 @@ pub fn view<'a>(
         header,
         section("terminal padrão", terminal(profiles, default_profile)),
         section("abas do claude", sleep(prefs.sleep_after)),
-        section("avisos do claude", alerts(prefs.alerts)),
+        section("avisos do claude", alerts(prefs)),
         section("workspaces", workspace_list(workspaces, current)),
         section("versão", version(settings)),
         section("atualização", update(settings)),
@@ -103,23 +103,37 @@ fn sleep<'a>(sleep_after: u32) -> Element<'a, Message> {
     .into()
 }
 
-/// Turns the flash of the taskbar icon on and off.
-fn alerts<'a>(on: bool) -> Element<'a, Message> {
-    let choice = |label: &'a str, value| {
-        let kind = if value == on {
-            Kind::Chosen
-        } else {
-            Kind::Normal
-        };
-        action(label, kind, Some(Message::Alerts(value)))
+/// Turns the notifications and the flash of the taskbar icon on and off.
+fn alerts<'a>(prefs: &Prefs) -> Element<'a, Message> {
+    let choice = |label: &'a str, chosen, message| {
+        let kind = if chosen { Kind::Chosen } else { Kind::Normal };
+        action(label, kind, Some(message))
     };
 
     column![
         note(
-            "O ícone pisca na barra de tarefas quando o Claude termina ou espera uma resposta \
-             sua, e o lkterm está sem foco. As marcas na árvore aparecem sempre."
+            "Quando o Claude termina ou espera uma resposta sua, e o lkterm está sem foco, o \
+             Windows mostra uma notificação e o ícone pisca na barra de tarefas. Um clique na \
+             notificação abre a aba. As marcas na árvore aparecem sempre."
         ),
-        row![choice("Piscar", true), choice("Não piscar", false)].spacing(8),
+        row![
+            choice(
+                "Notificar",
+                prefs.notifications,
+                Message::Notifications(true)
+            ),
+            choice(
+                "Não notificar",
+                !prefs.notifications,
+                Message::Notifications(false)
+            ),
+        ]
+        .spacing(8),
+        row![
+            choice("Piscar", prefs.alerts, Message::Alerts(true)),
+            choice("Não piscar", !prefs.alerts, Message::Alerts(false)),
+        ]
+        .spacing(8),
     ]
     .spacing(10)
     .into()

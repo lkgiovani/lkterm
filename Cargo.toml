@@ -39,6 +39,8 @@ tokio = { version = "1", features = ["sync"] }
 ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 
 [target."cfg(windows)".dependencies]
+# The notifications.
+windows = { version = "0.62", features = ["Data_Xml_Dom", "UI_Notifications"] }
 windows-sys = { version = "0.61", features = [
     "Win32_Security",
     "Win32_System_LibraryLoader",

@@ -5,6 +5,7 @@
 mod arrange;
 mod attention;
 mod icon;
+pub mod notify;
 pub mod palette;
 mod remote;
 pub mod search;
@@ -18,7 +19,7 @@ pub mod workspace;
 #[cfg(all(test, unix))]
 mod tests;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -186,6 +187,8 @@ pub enum Message {
     WindowOpened(window::Id),
     /// The window got the focus, or lost it.
     WindowFocus(bool),
+    /// The user pressed the notification of this tab.
+    OpenNotified(NodeId),
     /// Show the next tab whose Claude needs the user.
     NextAttention,
     /// Open the tab that closed last again.
@@ -235,6 +238,8 @@ pub struct App {
     accounts: BTreeMap<String, BTreeMap<String, String>>,
     /// The window has the focus of the system.
     focused: bool,
+    /// The tabs that have a notification of Windows.
+    notified: BTreeSet<NodeId>,
     /// The search in the tab on screen, while its field is open.
     search: Option<Search>,
     /// The command palette, while it is open.
@@ -309,6 +314,7 @@ impl App {
             workspace_names: Vec::new(),
             accounts,
             focused: true,
+            notified: BTreeSet::new(),
             search: None,
             palette: None,
             closed: Vec::new(),
@@ -392,6 +398,7 @@ impl App {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let had_field = self.search.is_some() || self.palette.is_some();
         let task = self.handle(message);
+        self.drop_old_notices();
         self.autosave();
 
         // A field that closed had the keys.
@@ -617,6 +624,7 @@ impl App {
                 }
                 Task::none()
             }
+            Message::OpenNotified(id) => self.open_notified(id),
             Message::NextAttention => self.next_attention(),
             Message::Reopen => self.reopen(),
             Message::Search(message) => self.on_search(message),
@@ -786,6 +794,7 @@ impl App {
 
         let mut events = vec![
             Subscription::run(remote::calls).map(|call| Message::Ipc(Box::new(call))),
+            Subscription::run(notify::presses).map(Message::OpenNotified),
             event::listen_with(shortcut::shortcut),
             event::listen_with(file_drops),
             event::listen_with(attention::focus_events),

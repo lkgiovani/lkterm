@@ -39,7 +39,13 @@ impl App {
             Some(Attention::Finished) => !tab.keep_after_exit,
             None => false,
         };
-        if !calls || self.focused || !self.prefs.alerts {
+        if !calls || self.focused {
+            return Task::none();
+        }
+        if self.prefs.notifications {
+            self.notify(id);
+        }
+        if !self.prefs.alerts {
             return Task::none();
         }
 

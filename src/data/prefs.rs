@@ -33,6 +33,8 @@ pub struct Prefs {
     pub sleep_after: u32,
     /// The icon in the taskbar flashes when a Claude needs the user.
     pub alerts: bool,
+    /// Windows shows a notification when a Claude needs the user.
+    pub notifications: bool,
     /// The workspace that a window opens when it starts without one.
     pub last_workspace: Option<String>,
 }
@@ -45,6 +47,7 @@ impl Default for Prefs {
             default_profile: None,
             sleep_after: SLEEP_DEFAULT,
             alerts: true,
+            notifications: true,
             last_workspace: None,
         }
     }
@@ -192,6 +195,7 @@ mod tests {
                 default_profile: None,
                 sleep_after: SLEEP_DEFAULT,
                 alerts: true,
+                notifications: true,
                 last_workspace: None,
             }
         );
@@ -214,6 +218,7 @@ mod tests {
             default_profile: Some("Ubuntu".to_string()),
             sleep_after: 60,
             alerts: false,
+            notifications: false,
             last_workspace: Some("trabalho".to_string()),
         };
         let text = serde_json::to_string(&prefs).unwrap();

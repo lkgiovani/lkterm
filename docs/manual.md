@@ -351,8 +351,13 @@ A barra mostra qual Claude precisa de você:
 `Ctrl+Shift+A` vai para a próxima aba com marca: primeiro as que esperam, depois as que
 terminaram.
 
-Se o lkterm está sem foco, o ícone dele pisca na barra de tarefas. O fim de um Claude aberto com
-`lk claude` não faz piscar: quem abriu lê a resposta. Desligue em [Configurações](#configurações).
+Se o lkterm está sem foco, o Windows mostra uma notificação com o nome da aba, e o ícone pisca na
+barra de tarefas. Um clique na notificação abre a aba. Ela some quando você vê a aba ou responde.
+O fim de um Claude aberto com `lk claude` não avisa: quem abriu lê a resposta. Desligue a
+notificação ou o ícone em [Configurações](#configurações).
+
+Se a notificação não aparece, veja se o "Não incomodar" do Windows está ligado, e se o lkterm está
+ativo em Configurações do Windows > Sistema > Notificações.
 
 Os avisos precisam dos [hooks](#abas-do-claude-que-dormem). O hook `Notification` é o da marca `!`.
 
@@ -693,8 +698,8 @@ por exemplo uma distribuição removida, vale o primeiro da lista.
 **Abas do Claude.** O tempo que uma aba com o Claude parado espera, fora da tela, antes de
 dormir: Nunca, 10 min, 30 min, 1 h ou 2 h. O padrão é 30 min.
 
-**Avisos do Claude.** Liga e desliga o ícone que pisca na barra de tarefas. As marcas na barra
-aparecem sempre.
+**Avisos do Claude.** Liga e desliga a notificação do Windows e o ícone que pisca na barra de
+tarefas. As marcas na barra aparecem sempre.
 
 **Workspaces.** A lista dos workspaces, com um botão "Apagar" em cada um. Apagar não fecha
 nenhuma aba: as abas desta janela só deixam de ser salvas. Um workspace aberto em outra janela

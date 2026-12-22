@@ -92,6 +92,7 @@ impl Window {
                 workspace_names: Vec::new(),
                 accounts: std::collections::BTreeMap::new(),
                 focused: true,
+                notified: std::collections::BTreeSet::new(),
                 search: None,
                 palette: None,
                 closed: Vec::new(),
@@ -2031,8 +2032,31 @@ fn a_claude_that_needs_the_user_has_a_mark_and_a_shortcut() {
     window.claude(done, Working, "s-1");
     window.claude(done, Done, "s-1");
     assert_eq!(of(&window, done), Some(Finished));
+    let notice = window.app.notice(done).unwrap();
+    assert_eq!(
+        (notice.title.as_str(), notice.text),
+        ("pronto", "O Claude terminou.")
+    );
+    window.claude(asks, Waiting, "s-2");
+    let notified = |window: &Window| window.app.notified.iter().copied().collect::<Vec<_>>();
+    assert_eq!(notified(&window), [done, asks]);
+
+    // The notification goes away with the reason for it.
     window.ask(Message::WindowFocus(true));
     assert_eq!(of(&window, done), None);
+    assert_eq!(notified(&window), [asks]);
+    window.ask(Message::OpenNotified(asks));
+    assert_eq!(window.app.active, Some(asks));
+    window.ask(Message::Close(asks));
+    assert!(notified(&window).is_empty());
+
+    // The notification of a tab that closed does no harm.
+    window.ask(Message::OpenNotified(asks));
+
+    window.app.prefs.notifications = false;
+    window.ask(Message::WindowFocus(false));
+    window.claude(done, Waiting, "s-1");
+    assert!(notified(&window).is_empty());
 }
 
 #[test]

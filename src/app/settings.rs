@@ -61,6 +61,8 @@ pub enum Message {
     SleepAfter(u32),
     /// The taskbar icon flashes when a Claude needs the user.
     Alerts(bool),
+    /// Windows shows a notification when a Claude needs the user.
+    Notifications(bool),
     /// Delete the file of this workspace.
     DeleteWorkspace(String),
 }
@@ -110,6 +112,11 @@ impl App {
         }
         if let Message::Alerts(on) = message {
             self.prefs.alerts = on;
+            self.prefs.save();
+            return Task::none();
+        }
+        if let Message::Notifications(on) = message {
+            self.prefs.notifications = on;
             self.prefs.save();
             return Task::none();
         }
@@ -169,6 +176,7 @@ impl App {
             Message::DefaultProfile(_)
             | Message::SleepAfter(_)
             | Message::Alerts(_)
+            | Message::Notifications(_)
             | Message::DeleteWorkspace(_) => {}
             Message::Uninstall => {
                 let Some(install) = &settings.install else {

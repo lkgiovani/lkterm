@@ -23,12 +23,15 @@ fn main() -> iced::Result {
     let zoom = data::prefs::Prefs::load().zoom;
     let window = Size::new(1280.0 / zoom, 720.0 / zoom);
 
-    iced::application(App::new, App::update, App::view)
+    let result = iced::application(App::new, App::update, App::view)
         .title(App::title)
         .theme(App::theme)
         .scale_factor(App::scale_factor)
         .default_font(theme::font())
         .window_size(window)
         .subscription(App::subscription)
-        .run()
+        .run();
+    app::notify::clear();
+
+    result
 }

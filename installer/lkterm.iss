@@ -76,6 +76,10 @@ Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreve
 Name: "{autoprograms}\lkterm"; Filename: "{app}\lkterm.exe"
 Name: "{autodesktop}\lkterm"; Filename: "{app}\lkterm.exe"; Tasks: desktopicon
 
+[Registry]
+; lkterm writes this key for its notifications. See src\app\notify.rs.
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\lkgiovani.lkterm"; Flags: dontcreatekey uninsdeletekey
+
 [Run]
 Filename: "{app}\lkterm.exe"; Description: "{cm:LaunchProgram,lkterm}"; Flags: nowait postinstall skipifsilent
 
