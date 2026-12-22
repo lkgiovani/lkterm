@@ -1,6 +1,6 @@
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import type { Line, Mark, Scene } from "@/data/scenes";
-import { cn } from "@/lib/utils";
+import type { Line, Mark, Piece, Scene } from "@/data/scenes";
+import { cn, withKeys } from "@/lib/utils";
 
 const marks: Record<Mark, [string, string]> = {
   active: ["●", "text-term-violet"],
@@ -19,12 +19,14 @@ function SplitSign() {
   );
 }
 
-function TextLine({ line, cursor }: { line: Line; cursor?: boolean }) {
-  const pieces = typeof line === "string" ? [[line] as const] : line;
+const lineText = (line: Line) => (typeof line === "string" ? line : line.map(([text]) => text).join(""));
+
+function TextLine({ line, cursor }: Readonly<{ line: Line; cursor?: boolean }>) {
+  const pieces: Piece[] = typeof line === "string" ? [[line]] : line;
   return (
     <div className="min-h-[1.6em]">
-      {pieces.map(([text, color], i) => (
-        <span key={i} className={color}>
+      {withKeys(pieces, ([text]) => text).map(([key, [text, color]]) => (
+        <span key={key} className={color}>
           {text}
         </span>
       ))}
@@ -53,7 +55,7 @@ function WorkspaceMenu() {
 }
 
 /** The window of lkterm, drawn: the tree at the left, the panes at the right. */
-export function AppWindow({ scene }: { scene: Scene }) {
+export function AppWindow({ scene }: Readonly<{ scene: Scene }>) {
   const still = useReducedMotion();
   const fade = still
     ? {}
@@ -100,7 +102,7 @@ export function AppWindow({ scene }: { scene: Scene }) {
           <motion.div key={scene.key} {...fade} className="relative flex min-w-0">
             {scene.panes.map((pane, i) => (
               <div
-                key={i}
+                key={pane.tab}
                 className={cn(
                   "min-w-0 flex-1 overflow-hidden px-3 py-2.5 whitespace-pre",
                   i > 0 && "hidden border-l border-term-line md:block",
@@ -108,8 +110,8 @@ export function AppWindow({ scene }: { scene: Scene }) {
                   scene.asleep && "opacity-45"
                 )}
               >
-                {pane.lines.map((line, j) => (
-                  <TextLine key={j} line={line} cursor={pane.focus && !scene.asleep && j === pane.lines.length - 1} />
+                {withKeys(pane.lines, lineText).map(([key, line], j) => (
+                  <TextLine key={key} line={line} cursor={pane.focus && !scene.asleep && j === pane.lines.length - 1} />
                 ))}
               </div>
             ))}

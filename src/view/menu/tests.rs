@@ -390,7 +390,7 @@ fn workspaces(current: Option<&str>, accounts: &[&str]) -> Workspaces {
         current: current.map(str::to_string),
         names: vec!["estudos".to_string(), "pessoal".to_string()],
         account: None,
-        accounts: accounts.iter().map(|name| name.to_string()).collect(),
+        accounts: accounts.iter().map(ToString::to_string).collect(),
     }
 }
 

@@ -24,54 +24,13 @@ impl App {
     }
 
     pub(in crate::app) fn handle(&mut self, message: Message) -> Task<Message> {
-        // Each action of the user closes the menu. The output of a program,
-        // a request of `lk`, the result of an update and a new window are
-        // not actions of the user.
-        let from_user = !matches!(
-            message,
-            Message::Terminal(_)
-                | Message::Ipc(_)
-                | Message::Pasted(_)
-                | Message::WindowOpened(_)
-                | Message::WindowFocus(_)
-                | Message::SleepCheck
-                | Message::Settings(
-                    settings::Message::Checked(_) | settings::Message::Installed(_)
-                )
-        );
         // The menu that this action closes. One action shows it again,
         // with another page.
-        let mut closed_menu = None;
-        if from_user {
-            closed_menu = self.menu.take();
-            if !matches!(message, Message::Palette(_)) {
-                self.palette = None;
-            }
-            // An action ends the rename and the move too. The actions that
-            // are a step of one of them do not end that one.
-            if !matches!(message, Message::RenameInput(_) | Message::RenameSubmit) {
-                self.rename = None;
-            }
-            if !matches!(
-                message,
-                Message::Workspace(workspace::Message::Input(_) | workspace::Message::Submit)
-            ) {
-                self.naming = None;
-            }
-            if !matches!(message, Message::Select(_)) {
-                self.moving = None;
-            }
-            let drags = matches!(
-                message,
-                Message::DragOver { .. }
-                    | Message::DragOverTree(_)
-                    | Message::DragOverScreen(_)
-                    | Message::DragEnd
-            );
-            if !drags {
-                self.drag = None;
-            }
-        }
+        let closed_menu = if is_from_user(&message) {
+            self.end_for(&message)
+        } else {
+            None
+        };
 
         match message {
             Message::Terminal(iced_term::Event::BackendCall(id, command)) => {
@@ -179,13 +138,7 @@ impl App {
                 Task::none()
             }
             Message::SidebarResizeEnd => {
-                // Only now the terminal gets its new width, in one step.
-                if let Some(width) = self.sidebar_drag.take()
-                    && width != self.prefs.sidebar_width
-                {
-                    self.prefs.set_sidebar_width(width);
-                    self.prefs.save();
-                }
+                self.sidebar_resize_end();
                 Task::none()
             }
             Message::SidebarResizeReset => {
@@ -246,4 +199,62 @@ impl App {
             Message::Palette(message) => self.on_palette(message),
         }
     }
+
+    /// Ends what an action of the user ends: the menu, the palette, and a
+    /// rename, a move or a drag that is not finished. An action that is a
+    /// step of one of them does not end that one. Returns the menu that was
+    /// open.
+    fn end_for(&mut self, message: &Message) -> Option<Menu> {
+        if !matches!(message, Message::Palette(_)) {
+            self.palette = None;
+        }
+        if !matches!(message, Message::RenameInput(_) | Message::RenameSubmit) {
+            self.rename = None;
+        }
+        if !matches!(
+            message,
+            Message::Workspace(workspace::Message::Input(_) | workspace::Message::Submit)
+        ) {
+            self.naming = None;
+        }
+        if !matches!(message, Message::Select(_)) {
+            self.moving = None;
+        }
+        if !matches!(
+            message,
+            Message::DragOver { .. }
+                | Message::DragOverTree(_)
+                | Message::DragOverScreen(_)
+                | Message::DragEnd
+        ) {
+            self.drag = None;
+        }
+        self.menu.take()
+    }
+
+    /// Gives the terminal its new width, in one step.
+    fn sidebar_resize_end(&mut self) {
+        if let Some(width) = self.sidebar_drag.take()
+            && width != self.prefs.sidebar_width
+        {
+            self.prefs.set_sidebar_width(width);
+            self.prefs.save();
+        }
+    }
+}
+
+/// Each action of the user closes the menu. The output of a program, a
+/// request of `lk`, the result of an update and a new window are not actions
+/// of the user.
+fn is_from_user(message: &Message) -> bool {
+    !matches!(
+        message,
+        Message::Terminal(_)
+            | Message::Ipc(_)
+            | Message::Pasted(_)
+            | Message::WindowOpened(_)
+            | Message::WindowFocus(_)
+            | Message::SleepCheck
+            | Message::Settings(settings::Message::Checked(_) | settings::Message::Installed(_))
+    )
 }

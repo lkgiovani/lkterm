@@ -111,95 +111,113 @@ impl Renderer {
                     continue;
                 };
 
-                engine::adjust_clip_mask(clip_mask, layer_bounds);
-
-                if !layer.quads.is_empty() {
-                    let render_span = debug::render(debug::Primitive::Quad);
-                    for (quad, background) in &layer.quads {
-                        self.engine.draw_quad(
-                            quad,
-                            background,
-                            Transformation::scale(scale_factor),
-                            pixels,
-                            clip_mask,
-                            layer_bounds,
-                        );
-                    }
-                    render_span.finish();
-                }
-
-                if !layer.primitives.is_empty() {
-                    let render_span = debug::render(debug::Primitive::Triangle);
-
-                    for group in &layer.primitives {
-                        let Some(group_bounds) = (group.clip_bounds()
-                            * scale_factor)
-                            .intersection(&layer_bounds)
-                        else {
-                            continue;
-                        };
-
-                        engine::adjust_clip_mask(clip_mask, group_bounds);
-
-                        for primitive in group.as_slice() {
-                            self.engine.draw_primitive(
-                                primitive,
-                                Transformation::scale(scale_factor)
-                                    * group.transformation(),
-                                pixels,
-                                clip_mask,
-                                group_bounds,
-                            );
-                        }
-
-                        engine::adjust_clip_mask(clip_mask, layer_bounds);
-                    }
-
-                    render_span.finish();
-                }
-
-                if !layer.images.is_empty() {
-                    let render_span = debug::render(debug::Primitive::Image);
-
-                    for image in &layer.images {
-                        self.engine.draw_image(
-                            image,
-                            Transformation::scale(scale_factor),
-                            pixels,
-                            clip_mask,
-                            layer_bounds,
-                        );
-                    }
-
-                    render_span.finish();
-                }
-
-                if !layer.text.is_empty() {
-                    let render_span = debug::render(debug::Primitive::Image);
-
-                    // lkterm: the quads, primitives and images above set the
-                    // clip mask without the engine.
-                    self.engine.forget_text_mask();
-
-                    for group in &layer.text {
-                        for text in group.as_slice() {
-                            self.engine.draw_text(
-                                text,
-                                Transformation::scale(scale_factor)
-                                    * group.transformation(),
-                                pixels,
-                                clip_mask,
-                                layer_bounds,
-                            );
-                        }
-                    }
-
-                    render_span.finish();
-                }
+                draw_layer(
+                    &mut self.engine,
+                    layer,
+                    pixels,
+                    clip_mask,
+                    layer_bounds,
+                    scale_factor,
+                );
             }
         }
 
         self.engine.trim();
+    }
+}
+
+/// lkterm: this was a part of `Renderer::draw`.
+fn draw_layer(
+    engine: &mut Engine,
+    layer: &Layer,
+    pixels: &mut tiny_skia::PixmapMut<'_>,
+    clip_mask: &mut tiny_skia::Mask,
+    layer_bounds: Rectangle,
+    scale_factor: f32,
+) {
+    engine::adjust_clip_mask(clip_mask, layer_bounds);
+
+    if !layer.quads.is_empty() {
+        let render_span = debug::render(debug::Primitive::Quad);
+        for (quad, background) in &layer.quads {
+            engine.draw_quad(
+                quad,
+                background,
+                Transformation::scale(scale_factor),
+                pixels,
+                clip_mask,
+                layer_bounds,
+            );
+        }
+        render_span.finish();
+    }
+
+    if !layer.primitives.is_empty() {
+        let render_span = debug::render(debug::Primitive::Triangle);
+
+        for group in &layer.primitives {
+            let Some(group_bounds) = (group.clip_bounds() * scale_factor)
+                .intersection(&layer_bounds)
+            else {
+                continue;
+            };
+
+            engine::adjust_clip_mask(clip_mask, group_bounds);
+
+            for primitive in group.as_slice() {
+                engine.draw_primitive(
+                    primitive,
+                    Transformation::scale(scale_factor)
+                        * group.transformation(),
+                    pixels,
+                    clip_mask,
+                    group_bounds,
+                );
+            }
+
+            engine::adjust_clip_mask(clip_mask, layer_bounds);
+        }
+
+        render_span.finish();
+    }
+
+    if !layer.images.is_empty() {
+        let render_span = debug::render(debug::Primitive::Image);
+
+        for image in &layer.images {
+            engine.draw_image(
+                image,
+                Transformation::scale(scale_factor),
+                pixels,
+                clip_mask,
+                layer_bounds,
+            );
+        }
+
+        render_span.finish();
+    }
+
+    if !layer.text.is_empty() {
+        let render_span = debug::render(debug::Primitive::Image);
+
+        // lkterm: the quads, primitives and images above set the
+        // clip mask without the engine.
+        engine.forget_text_mask();
+
+        for group in &layer.text {
+            for text in group.as_slice() {
+                engine.draw_text(
+                    text,
+                    Transformation::scale(scale_factor)
+                        * group.transformation(),
+                    pixels,
+                    clip_mask,
+                    layer_bounds,
+                );
+            }
+        }
+
+        render_span.finish();
     }
 }
 

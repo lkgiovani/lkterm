@@ -475,15 +475,17 @@ impl Engine {
                 };
 
                 self.text_pipeline.draw_cached(
-                    content,
-                    *bounds,
-                    *color,
-                    *size,
-                    *line_height,
-                    *font,
-                    *align_x,
-                    *align_y,
-                    *shaping,
+                    text::Cached {
+                        content,
+                        bounds: *bounds,
+                        color: *color,
+                        size: *size,
+                        line_height: *line_height,
+                        font: *font,
+                        align_x: *align_x,
+                        align_y: *align_y,
+                        shaping: *shaping,
+                    },
                     pixels,
                     clip_mask,
                     transformation,
@@ -626,15 +628,8 @@ impl Engine {
                     center.y,
                 );
 
-                self.raster_pipeline.draw(
-                    &image.handle,
-                    image.filter_method,
-                    *bounds,
-                    image.opacity,
-                    _pixels,
-                    transform,
-                    clip_mask,
-                );
+                self.raster_pipeline
+                    .draw(image, *bounds, _pixels, transform, clip_mask);
             }
             #[cfg(feature = "svg")]
             Image::Vector { svg, bounds, .. } => {
@@ -656,15 +651,8 @@ impl Engine {
                     center.y,
                 );
 
-                self.vector_pipeline.draw(
-                    &svg.handle,
-                    svg.color,
-                    *bounds,
-                    svg.opacity,
-                    _pixels,
-                    transform,
-                    clip_mask,
-                );
+                self.vector_pipeline
+                    .draw(svg, *bounds, _pixels, transform, clip_mask);
             }
             #[cfg(not(feature = "image"))]
             Image::Raster { .. } => {

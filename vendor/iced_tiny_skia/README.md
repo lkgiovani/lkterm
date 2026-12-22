@@ -1,7 +1,7 @@
 # iced_tiny_skia (copy for lkterm)
 
 This is `iced_tiny_skia` 0.14.1, the software renderer of [iced](https://github.com/iced-rs/iced),
-with two fixes. The root `Cargo.toml` uses it in place of the released crate (`[patch.crates-io]`).
+with two fixes and a few smaller functions. The root `Cargo.toml` uses it in place of the released crate (`[patch.crates-io]`).
 
 License: MIT, the same as iced. See `LICENSE`.
 
@@ -39,6 +39,15 @@ includes its shadow.
 - `src/engine.rs`: `Engine::draw_quad`.
 - `src/layer.rs`: `Layer::damage`.
 - Test: `tests/renderer.rs` of lkterm.
+
+### Smaller functions
+
+SonarCloud asked for shorter functions and for fewer parameters. These changes do not change what
+the renderer draws. Do not apply them again to a new version unless you want to.
+
+- `src/lib.rs`: `draw_layer`, a part of `Renderer::draw`.
+- `src/text.rs`: `Cached` and `Target` hold values that were parameters.
+- `src/raster.rs`, `src/vector.rs`: `draw` takes the image, not each of its fields.
 
 All changes have a comment that starts with `lkterm:`.
 

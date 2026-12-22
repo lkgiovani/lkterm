@@ -44,7 +44,7 @@ fn spawn_takes_the_command_after_two_dashes() {
 }
 
 fn strings(values: &[&str]) -> Vec<String> {
-    values.iter().map(|value| value.to_string()).collect()
+    values.iter().map(ToString::to_string).collect()
 }
 
 fn accounts() -> config::Claude {

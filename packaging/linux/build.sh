@@ -39,7 +39,7 @@ install -Dm644 assets/icon.png "$tree/share/icons/hicolor/512x512/apps/lkterm.pn
 install -Dm644 assets/icon.svg "$tree/share/icons/hicolor/scalable/apps/lkterm.svg"
 install -Dm644 LICENSE "$tree/share/licenses/lkterm/LICENSE"
 mkdir "$work/font"
-curl --fail --silent --show-error --location --output "$work/font.tar.xz" "$font_url"
+curl --proto '=https' --fail --silent --show-error --location --output "$work/font.tar.xz" "$font_url"
 echo "$font_sha256  $work/font.tar.xz" | sha256sum --check --quiet
 tar -C "$work/font" -xf "$work/font.tar.xz"
 for weight in Regular Bold; do

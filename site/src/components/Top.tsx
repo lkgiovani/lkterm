@@ -21,7 +21,7 @@ export function Nav() {
       <div className="mx-auto flex h-14 max-w-[1200px] items-center gap-8 px-4 sm:px-6">
         <a href="#topo" className="flex items-center gap-2 font-mono text-[15px] font-medium">
           <img src={asset("img/icon.png")} alt="" className="size-6" />
-          lkterm
+          <span>lkterm</span>
         </a>
         <nav className="hidden gap-6 text-sm text-dim md:flex">
           {nav.map(([label, href]) => (

@@ -1,5 +1,6 @@
 use crate::backend::{
-    Backend, Command, LinkAction, MouseButton, RenderableContent,
+    Backend, Command, LinkAction, MouseButton, RenderableCell,
+    RenderableContent,
 };
 use crate::bindings::{BindingAction, BindingsLayout, InputKind};
 use crate::terminal::{Event, Terminal};
@@ -533,251 +534,18 @@ impl Widget<Event, Theme, iced::Renderer> for TerminalView<'_> {
     ) {
         let state = tree.state.downcast_ref::<TerminalViewState>();
         let content = self.term.backend.renderable_content();
-        let term_size = content.terminal_size;
-        let cell_width = term_size.cell_width;
-        let cell_height = term_size.cell_height;
-        let font_size = self.term.font.size;
-        let font_scale_factor = self.term.font.scale_factor;
-        let layout_offset_x = layout.position().x;
-        let layout_offset_y = layout.position().y;
 
         let geom = self.term.cache.draw(renderer, viewport.size(), |frame| {
-            // Precompute constants used in the inner loop
-            let display_offset = content.display_offset as f32;
-            let cell_size = Size::new(cell_width, cell_height);
-            let half_w = cell_width * 0.5;
-            let half_h = cell_height * 0.5;
-            let show_cursor =
-                content.terminal_mode.contains(TermMode::SHOW_CURSOR);
-            // We use the background pallete color as a default
-            // because the widget global background color must be the same
-            let default_bg = self
-                .term
-                .theme
-                .get_color(ansi::Color::Named(NamedColor::Background));
-
-            let fill_background = |frame: &mut Frame, run: BackgroundRun| {
-                // Whole pixels: two runs side by side share one edge,
-                // so no line of the default background shows between them.
-                let left = (layout_offset_x
-                    + run.start_col as f32 * cell_width)
-                    .round();
-                let right =
-                    (layout_offset_x + run.end_col as f32 * cell_width).round();
-                let top = layout_offset_y
-                    + ((run.line as f32 + display_offset) * cell_height);
-                frame.fill_rectangle(
-                    Point::new(left, top),
-                    Size::new(right - left, cell_height),
-                    run.color,
-                );
-            };
-            let fill_text_run = |frame: &mut Frame, run: TextRun| {
-                frame.fill_text(Text {
-                    content: run.content,
-                    position: Point::new(run.x, run.center_y),
-                    font: run.font,
-                    size: iced_core::Pixels(font_size),
-                    color: run.color,
-                    align_x: Alignment::Left,
-                    align_y: Vertical::Center,
-                    shaping: Shaping::Advanced,
-                    line_height: LineHeight::Relative(font_scale_factor),
-                    ..Default::default()
-                });
-            };
-
-            let mut last_line: Option<i32> = None;
-            let mut bg_run: Option<BackgroundRun> = None;
-            let mut text_run: Option<TextRun> = None;
-
+            let mut painter = CellPainter::new(
+                self.term,
+                content,
+                state.mouse_position_on_grid,
+                layout.position(),
+            );
             for indexed in &content.cells {
-                // Compute per-cell geometry cheaply
-                let line = indexed.point.line.0;
-                let col = indexed.point.column.0;
-                let flags = indexed.cell.flags;
-
-                // Resolve position point for this cell
-                let x = layout_offset_x + (col as f32 * cell_width);
-                let y = layout_offset_y
-                    + (((line as f32) + display_offset) * cell_height);
-                let cell_center_y = y + half_h;
-
-                // Resolve colors for this cell
-                let mut fg = self.term.theme.get_color(indexed.cell.fg);
-                let mut bg = self.term.theme.get_color(indexed.cell.bg);
-
-                // Runs never continue on another line
-                if last_line != Some(line) {
-                    if let Some(run) = bg_run.take() {
-                        fill_background(frame, run);
-                    }
-                    if let Some(run) = text_run.take() {
-                        fill_text_run(frame, run);
-                    }
-                    last_line = Some(line);
-                }
-
-                // Handle dim, inverse, and selected text
-                if flags.intersects(cell::Flags::DIM | cell::Flags::DIM_BOLD) {
-                    fg.a *= 0.7;
-                }
-                if flags.contains(cell::Flags::INVERSE)
-                    || content
-                        .selectable_range
-                        .is_some_and(|r| r.contains(indexed.point))
-                {
-                    std::mem::swap(&mut fg, &mut bg);
-                }
-                // lkterm: a match of the search. The selected one keeps the
-                // colors of the selection.
-                else if content
-                    .matches
-                    .iter()
-                    .any(|found| found.contains(&indexed.point))
-                {
-                    bg = MATCH_BACKGROUND;
-                }
-
-                // Batch draw backgrounds: skip default background (container already paints it)
-                if bg != default_bg {
-                    match &mut bg_run {
-                        // Same color and contiguous: extend current run
-                        Some(run) if run.color == bg && run.end_col == col => {
-                            run.end_col += 1;
-                        },
-                        // New colored run: draw the previous one, if any
-                        _ => {
-                            if let Some(run) = bg_run.take() {
-                                fill_background(frame, run);
-                            }
-                            bg_run = Some(BackgroundRun {
-                                color: bg,
-                                line,
-                                start_col: col,
-                                end_col: col + 1,
-                            });
-                        },
-                    }
-                } else if let Some(run) = bg_run.take() {
-                    // Background returns to default
-                    fill_background(frame, run);
-                }
-
-                // Draw hovered hyperlink underline (rare; keep per-cell for correctness)
-                if content.hovered_hyperlink.as_ref().is_some_and(|range| {
-                    range.contains(&indexed.point)
-                        && range.contains(&state.mouse_position_on_grid)
-                }) || flags.contains(cell::Flags::UNDERLINE)
-                {
-                    let underline_height = y + cell_size.height;
-                    let underline = Path::line(
-                        Point::new(x, underline_height),
-                        Point::new(x + cell_size.width, underline_height),
-                    );
-                    frame.stroke(
-                        &underline,
-                        Stroke::default()
-                            .with_width(font_size * 0.15)
-                            .with_color(fg),
-                    );
-                }
-
-                // Handle cursor rendering
-                let is_cursor_cell =
-                    show_cursor && content.cursor_point == indexed.point;
-                if is_cursor_cell {
-                    let cursor_color =
-                        self.term.theme.get_color(content.cursor.fg);
-                    frame.fill_rectangle(
-                        Point::new(x, y),
-                        cell_size,
-                        cursor_color,
-                    );
-                    // The block has the text color. Draw the character on
-                    // it with the background color, or it is not visible.
-                    fg = bg;
-                }
-
-                // Draw text
-                let c = indexed.cell.c;
-                let is_spacer = flags.intersects(
-                    cell::Flags::WIDE_CHAR_SPACER
-                        | cell::Flags::LEADING_WIDE_CHAR_SPACER,
-                );
-                if c == ' ' || c == '\t' || is_spacer {
-                    // A blank ends the run: no ligature contains one
-                    if let Some(run) = text_run.take() {
-                        fill_text_run(frame, run);
-                    }
-                    continue;
-                }
-
-                // Resolve font style (bold/italic) from cell flags
-                let mut font = self.term.font.font_type;
-                if flags.intersects(cell::Flags::BOLD | cell::Flags::DIM_BOLD) {
-                    font.weight = FontWeight::Bold;
-                }
-                if flags.contains(cell::Flags::ITALIC) {
-                    font.style = FontStyle::Italic;
-                }
-
-                // Neighbor cells with the same style are drawn as one text.
-                // The font can then shape them together (ligatures), and
-                // the renderer gets one text for each word, not each cell.
-                let joins_run = is_run_char(c) && !is_cursor_cell;
-                if joins_run {
-                    match &mut text_run {
-                        Some(run) if run.accepts(col, fg, font) => {
-                            run.push(c);
-                            continue;
-                        },
-                        _ => {},
-                    }
-                }
-                if let Some(run) = text_run.take() {
-                    fill_text_run(frame, run);
-                }
-
-                if joins_run {
-                    text_run = Some(TextRun::new(
-                        c,
-                        col,
-                        Point::new(x, cell_center_y),
-                        fg,
-                        font,
-                    ));
-                } else {
-                    // Other characters can come from a fallback font with
-                    // another width. Each one is centered on its own cells.
-                    let cell_center_x =
-                        if flags.contains(cell::Flags::WIDE_CHAR) {
-                            x + cell_width
-                        } else {
-                            x + half_w
-                        };
-                    frame.fill_text(Text {
-                        content: c.to_string(),
-                        position: Point::new(cell_center_x, cell_center_y),
-                        font,
-                        size: iced_core::Pixels(font_size),
-                        color: fg,
-                        align_x: Alignment::Center,
-                        align_y: Vertical::Center,
-                        shaping: Shaping::Advanced,
-                        line_height: LineHeight::Relative(font_scale_factor),
-                        ..Default::default()
-                    });
-                }
+                painter.draw_cell(frame, indexed);
             }
-
-            // Flush any remaining runs at the end
-            if let Some(run) = bg_run.take() {
-                fill_background(frame, run);
-            }
-            if let Some(run) = text_run.take() {
-                fill_text_run(frame, run);
-            }
+            painter.flush(frame);
         });
 
         use iced::advanced::graphics::geometry::Renderer as _;
@@ -935,6 +703,313 @@ impl operation::Focusable for TerminalViewState {
 
     fn unfocus(&mut self) {
         self.focus = false;
+    }
+}
+
+/// Draws the cells of a terminal, from left to right and from top to bottom.
+///
+/// Neighbor cells that look the same are drawn as one run. `flush` draws the
+/// runs that are still open after the last cell.
+struct CellPainter<'a> {
+    term: &'a Terminal,
+    content: &'a RenderableContent,
+    /// The cell under the mouse.
+    mouse: TerminalGridPoint,
+    /// The top left corner of the terminal.
+    origin: Point,
+    /// The container already paints this color.
+    default_bg: Color,
+    last_line: Option<i32>,
+    bg_run: Option<BackgroundRun>,
+    text_run: Option<TextRun>,
+}
+
+impl<'a> CellPainter<'a> {
+    fn new(
+        term: &'a Terminal,
+        content: &'a RenderableContent,
+        mouse: TerminalGridPoint,
+        origin: Point,
+    ) -> Self {
+        Self {
+            term,
+            content,
+            mouse,
+            origin,
+            // We use the background pallete color as a default
+            // because the widget global background color must be the same
+            default_bg: term
+                .theme
+                .get_color(ansi::Color::Named(NamedColor::Background)),
+            last_line: None,
+            bg_run: None,
+            text_run: None,
+        }
+    }
+
+    fn draw_cell(&mut self, frame: &mut Frame, indexed: &RenderableCell) {
+        // Runs never continue on another line
+        let line = indexed.point.line.0;
+        if self.last_line != Some(line) {
+            self.flush(frame);
+            self.last_line = Some(line);
+        }
+
+        let (mut fg, bg) = self.colors(indexed);
+        self.draw_background(frame, indexed, bg);
+        if self.is_underlined(indexed) {
+            self.draw_underline(frame, indexed, fg);
+        }
+
+        let is_cursor =
+            self.content.terminal_mode.contains(TermMode::SHOW_CURSOR)
+                && self.content.cursor_point == indexed.point;
+        if is_cursor {
+            let color = self.term.theme.get_color(self.content.cursor.fg);
+            frame.fill_rectangle(
+                self.position(indexed),
+                self.cell_size(),
+                color,
+            );
+            // The block has the text color. Draw the character on
+            // it with the background color, or it is not visible.
+            fg = bg;
+        }
+
+        self.draw_character(frame, indexed, fg, is_cursor);
+    }
+
+    /// Draws the runs that are still open.
+    fn flush(&mut self, frame: &mut Frame) {
+        self.flush_background(frame);
+        self.flush_text(frame);
+    }
+
+    fn cell_size(&self) -> Size {
+        let size = self.content.terminal_size;
+        Size::new(size.cell_width, size.cell_height)
+    }
+
+    /// The top of a line, in the window.
+    fn line_top(&self, line: i32) -> f32 {
+        self.origin.y
+            + (line as f32 + self.content.display_offset as f32)
+                * self.cell_size().height
+    }
+
+    /// The top left corner of a cell, in the window.
+    fn position(&self, indexed: &RenderableCell) -> Point {
+        let column = indexed.point.column.0 as f32;
+        Point::new(
+            self.origin.x + column * self.cell_size().width,
+            self.line_top(indexed.point.line.0),
+        )
+    }
+
+    /// The colors of the text and of the background of a cell.
+    fn colors(&self, indexed: &RenderableCell) -> (Color, Color) {
+        let flags = indexed.cell.flags;
+        let mut fg = self.term.theme.get_color(indexed.cell.fg);
+        let bg = self.term.theme.get_color(indexed.cell.bg);
+
+        // Handle dim, inverse, and selected text
+        if flags.intersects(cell::Flags::DIM | cell::Flags::DIM_BOLD) {
+            fg.a *= 0.7;
+        }
+        let selected = self
+            .content
+            .selectable_range
+            .is_some_and(|range| range.contains(indexed.point));
+        if flags.contains(cell::Flags::INVERSE) || selected {
+            return (bg, fg);
+        }
+
+        // lkterm: a match of the search. The selected one keeps the
+        // colors of the selection.
+        let mut matches = self.content.matches.iter();
+        if matches.any(|found| found.contains(&indexed.point)) {
+            return (fg, MATCH_BACKGROUND);
+        }
+        (fg, bg)
+    }
+
+    /// Adds the background of a cell to the open run, or starts a new run.
+    fn draw_background(
+        &mut self,
+        frame: &mut Frame,
+        indexed: &RenderableCell,
+        color: Color,
+    ) {
+        let col = indexed.point.column.0;
+        if let Some(run) = &mut self.bg_run {
+            if run.color == color && run.end_col == col {
+                run.end_col += 1;
+                return;
+            }
+        }
+
+        self.flush_background(frame);
+        if color != self.default_bg {
+            self.bg_run = Some(BackgroundRun {
+                color,
+                line: indexed.point.line.0,
+                start_col: col,
+                end_col: col + 1,
+            });
+        }
+    }
+
+    fn flush_background(&mut self, frame: &mut Frame) {
+        let Some(run) = self.bg_run.take() else {
+            return;
+        };
+        let cell = self.cell_size();
+        // Whole pixels: two runs side by side share one edge,
+        // so no line of the default background shows between them.
+        let left = (self.origin.x + run.start_col as f32 * cell.width).round();
+        let right = (self.origin.x + run.end_col as f32 * cell.width).round();
+        frame.fill_rectangle(
+            Point::new(left, self.line_top(run.line)),
+            Size::new(right - left, cell.height),
+            run.color,
+        );
+    }
+
+    /// A cell has a line below it when the program asks for one, and when
+    /// it is a part of the link under the mouse.
+    fn is_underlined(&self, indexed: &RenderableCell) -> bool {
+        let hovered =
+            self.content
+                .hovered_hyperlink
+                .as_ref()
+                .is_some_and(|range| {
+                    range.contains(&indexed.point)
+                        && range.contains(&self.mouse)
+                });
+        hovered || indexed.cell.flags.contains(cell::Flags::UNDERLINE)
+    }
+
+    fn draw_underline(
+        &self,
+        frame: &mut Frame,
+        indexed: &RenderableCell,
+        color: Color,
+    ) {
+        let cell = self.cell_size();
+        let start = self.position(indexed);
+        let bottom = start.y + cell.height;
+        let underline = Path::line(
+            Point::new(start.x, bottom),
+            Point::new(start.x + cell.width, bottom),
+        );
+        frame.stroke(
+            &underline,
+            Stroke::default()
+                .with_width(self.term.font.size * 0.15)
+                .with_color(color),
+        );
+    }
+
+    /// Adds the character of a cell to the open run, or draws it alone.
+    fn draw_character(
+        &mut self,
+        frame: &mut Frame,
+        indexed: &RenderableCell,
+        color: Color,
+        is_cursor: bool,
+    ) {
+        let c = indexed.cell.c;
+        let is_spacer = indexed.cell.flags.intersects(
+            cell::Flags::WIDE_CHAR_SPACER
+                | cell::Flags::LEADING_WIDE_CHAR_SPACER,
+        );
+        if c == ' ' || c == '\t' || is_spacer {
+            // A blank ends the run: no ligature contains one
+            self.flush_text(frame);
+            return;
+        }
+
+        let col = indexed.point.column.0;
+        let font = self.font(indexed);
+        let cell = self.cell_size();
+        let start = self.position(indexed);
+        let center_y = start.y + cell.height * 0.5;
+
+        // Neighbor cells with the same style are drawn as one text.
+        // The font can then shape them together (ligatures), and
+        // the renderer gets one text for each word, not each cell.
+        if is_run_char(c) && !is_cursor {
+            if let Some(run) = &mut self.text_run {
+                if run.accepts(col, color, font) {
+                    run.push(c);
+                    return;
+                }
+            }
+            self.flush_text(frame);
+            self.text_run = Some(TextRun::new(
+                c,
+                col,
+                Point::new(start.x, center_y),
+                color,
+                font,
+            ));
+            return;
+        }
+
+        self.flush_text(frame);
+        // Other characters can come from a fallback font with
+        // another width. Each one is centered on its own cells.
+        let is_wide = indexed.cell.flags.contains(cell::Flags::WIDE_CHAR);
+        let half = if is_wide {
+            cell.width
+        } else {
+            cell.width * 0.5
+        };
+        frame.fill_text(Text {
+            content: c.to_string(),
+            position: Point::new(start.x + half, center_y),
+            color,
+            font,
+            align_x: Alignment::Center,
+            ..self.text_style()
+        });
+    }
+
+    fn flush_text(&mut self, frame: &mut Frame) {
+        if let Some(run) = self.text_run.take() {
+            frame.fill_text(Text {
+                content: run.content,
+                position: Point::new(run.x, run.center_y),
+                color: run.color,
+                font: run.font,
+                align_x: Alignment::Left,
+                ..self.text_style()
+            });
+        }
+    }
+
+    /// What all texts of the terminal have in common.
+    fn text_style(&self) -> Text {
+        Text {
+            size: iced_core::Pixels(self.term.font.size),
+            align_y: Vertical::Center,
+            shaping: Shaping::Advanced,
+            line_height: LineHeight::Relative(self.term.font.scale_factor),
+            ..Default::default()
+        }
+    }
+
+    /// The font of a cell: bold and italic come from its flags.
+    fn font(&self, indexed: &RenderableCell) -> Font {
+        let flags = indexed.cell.flags;
+        let mut font = self.term.font.font_type;
+        if flags.intersects(cell::Flags::BOLD | cell::Flags::DIM_BOLD) {
+            font.weight = FontWeight::Bold;
+        }
+        if flags.contains(cell::Flags::ITALIC) {
+            font.style = FontStyle::Italic;
+        }
+        font
     }
 }
 

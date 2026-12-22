@@ -10,7 +10,7 @@ type ButtonProps = {
 };
 
 /** A link that looks like a button: white, or with a thin border. */
-export function Button({ href, children, variant = "primary", className }: ButtonProps) {
+export function Button({ href, children, variant = "primary", className }: Readonly<ButtonProps>) {
   return (
     <a
       href={href}
@@ -26,7 +26,7 @@ export function Button({ href, children, variant = "primary", className }: Butto
 }
 
 /** Comes up a little when it enters the screen. Still for reduced motion. */
-export function Reveal({ children, className }: { children: ReactNode; className?: string }) {
+export function Reveal({ children, className }: Readonly<{ children: ReactNode; className?: string }>) {
   const still = useReducedMotion();
   if (still) return <div className={className}>{children}</div>;
   return (
@@ -43,7 +43,7 @@ export function Reveal({ children, className }: { children: ReactNode; className
 }
 
 /** The centered title and text of a section. */
-export function Heading({ title, children }: { title: string; children?: ReactNode }) {
+export function Heading({ title, children }: Readonly<{ title: string; children?: ReactNode }>) {
   return (
     <div className="mx-auto max-w-3xl text-center">
       <h2 className="text-[clamp(32px,5vw,56px)] leading-[1.05] font-semibold tracking-[-0.03em]">{title}</h2>
@@ -52,7 +52,7 @@ export function Heading({ title, children }: { title: string; children?: ReactNo
   );
 }
 
-export function Section({ id, children, className }: { id?: string; children: ReactNode; className?: string }) {
+export function Section({ id, children, className }: Readonly<{ id?: string; children: ReactNode; className?: string }>) {
   return (
     <section id={id} className={cn("px-4 py-[clamp(72px,10vw,140px)] sm:px-6", className)}>
       <div className="mx-auto max-w-[1200px]">{children}</div>

@@ -644,9 +644,7 @@ impl Backend {
         point: Point,
         regex: &mut RegexSearch,
     ) -> Option<Match> {
-        let x = visible_regex_match_iter(terminal, regex)
-            .find(|rm| rm.contains(&point));
-        x
+        visible_regex_match_iter(terminal, regex).find(|rm| rm.contains(&point))
     }
 }
 

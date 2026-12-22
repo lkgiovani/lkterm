@@ -11,6 +11,26 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::hash_map;
 
+/// lkterm: a text that `Pipeline::draw_cached` shapes and keeps. These were
+/// parameters.
+pub struct Cached<'a> {
+    pub content: &'a str,
+    pub bounds: Rectangle,
+    pub color: Color,
+    pub size: Pixels,
+    pub line_height: Pixels,
+    pub font: Font,
+    pub align_x: Alignment,
+    pub align_y: alignment::Vertical,
+    pub shaping: Shaping,
+}
+
+/// lkterm: where `draw` puts the glyphs. These were parameters.
+struct Target<'a, 'p> {
+    pixels: &'a mut tiny_skia::PixmapMut<'p>,
+    clip_mask: Option<&'a tiny_skia::Mask>,
+}
+
 #[derive(Debug)]
 pub struct Pipeline {
     glyph_cache: GlyphCache,
@@ -57,8 +77,7 @@ impl Pipeline {
             paragraph.buffer(),
             position,
             color,
-            pixels,
-            clip_mask,
+            Target { pixels, clip_mask },
             transformation,
         );
     }
@@ -84,27 +103,29 @@ impl Pipeline {
             editor.buffer(),
             position,
             color,
-            pixels,
-            clip_mask,
+            Target { pixels, clip_mask },
             transformation,
         );
     }
 
     pub fn draw_cached(
         &mut self,
-        content: &str,
-        bounds: Rectangle,
-        color: Color,
-        size: Pixels,
-        line_height: Pixels,
-        font: Font,
-        align_x: Alignment,
-        align_y: alignment::Vertical,
-        shaping: Shaping,
+        text: Cached<'_>,
         pixels: &mut tiny_skia::PixmapMut<'_>,
         clip_mask: Option<&tiny_skia::Mask>,
         transformation: Transformation,
     ) {
+        let Cached {
+            content,
+            bounds,
+            color,
+            size,
+            line_height,
+            font,
+            align_x,
+            align_y,
+            shaping,
+        } = text;
         let line_height = f32::from(line_height);
 
         let mut font_system = font_system().write().expect("Write font system");
@@ -145,8 +166,7 @@ impl Pipeline {
             &entry.buffer,
             Point::new(x, y),
             color,
-            pixels,
-            clip_mask,
+            Target { pixels, clip_mask },
             transformation,
         );
     }
@@ -168,8 +188,7 @@ impl Pipeline {
             buffer,
             position,
             color,
-            pixels,
-            clip_mask,
+            Target { pixels, clip_mask },
             transformation,
         );
     }
@@ -186,10 +205,10 @@ fn draw(
     buffer: &cosmic_text::Buffer,
     position: Point,
     color: Color,
-    pixels: &mut tiny_skia::PixmapMut<'_>,
-    clip_mask: Option<&tiny_skia::Mask>,
+    target: Target<'_, '_>,
     transformation: Transformation,
 ) {
+    let Target { pixels, clip_mask } = target;
     let position = position * transformation;
 
     let mut swash = cosmic_text::SwashCache::new();

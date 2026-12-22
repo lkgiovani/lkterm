@@ -40,17 +40,16 @@ impl Pipeline {
 
     pub fn draw(
         &mut self,
-        handle: &raster::Handle,
-        filter_method: raster::FilterMethod,
+        // lkterm: the image, not each of its fields.
+        source: &raster::Image,
         bounds: Rectangle,
-        opacity: f32,
         pixels: &mut tiny_skia::PixmapMut<'_>,
         transform: tiny_skia::Transform,
         clip_mask: Option<&tiny_skia::Mask>,
     ) {
         let mut cache = self.cache.borrow_mut();
 
-        let Ok(image) = cache.allocate(handle) else {
+        let Ok(image) = cache.allocate(&source.handle) else {
             return;
         };
 
@@ -59,7 +58,7 @@ impl Pipeline {
 
         let transform = transform.pre_scale(width_scale, height_scale);
 
-        let quality = match filter_method {
+        let quality = match source.filter_method {
             raster::FilterMethod::Linear => tiny_skia::FilterQuality::Bilinear,
             raster::FilterMethod::Nearest => tiny_skia::FilterQuality::Nearest,
         };
@@ -70,7 +69,7 @@ impl Pipeline {
             image,
             &tiny_skia::PixmapPaint {
                 quality,
-                opacity,
+                opacity: source.opacity,
                 ..Default::default()
             },
             transform,

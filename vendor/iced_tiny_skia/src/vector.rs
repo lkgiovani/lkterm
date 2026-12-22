@@ -1,4 +1,4 @@
-use crate::core::svg::{Data, Handle};
+use crate::core::svg::{Data, Handle, Svg};
 use crate::core::{Color, Rectangle, Size};
 
 use resvg::usvg;
@@ -32,17 +32,16 @@ impl Pipeline {
 
     pub fn draw(
         &mut self,
-        handle: &Handle,
-        color: Option<Color>,
+        // lkterm: the image, not each of its fields.
+        svg: &Svg,
         bounds: Rectangle,
-        opacity: f32,
         pixels: &mut tiny_skia::PixmapMut<'_>,
         transform: Transform,
         clip_mask: Option<&tiny_skia::Mask>,
     ) {
         if let Some(image) = self.cache.borrow_mut().draw(
-            handle,
-            color,
+            &svg.handle,
+            svg.color,
             Size::new(
                 (bounds.width * transform.sx) as u32,
                 (bounds.height * transform.sy) as u32,
@@ -53,7 +52,7 @@ impl Pipeline {
                 (bounds.y * transform.sy) as i32,
                 image,
                 &tiny_skia::PixmapPaint {
-                    opacity,
+                    opacity: svg.opacity,
                     ..tiny_skia::PixmapPaint::default()
                 },
                 Transform::default(),

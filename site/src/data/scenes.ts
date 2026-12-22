@@ -15,7 +15,8 @@ export type TabRow = {
 export type Piece = [string, string?];
 export type Line = string | Piece[];
 
-export type Pane = { lines: Line[]; focus?: boolean };
+/** What one tab shows. `tab` is its id in the tree. */
+export type Pane = { tab: number; lines: Line[]; focus?: boolean };
 
 export type Scene = {
   key: string;
@@ -49,6 +50,9 @@ const tree: TabRow[] = [
   { id: 6, title: "notas", mark: "run" },
 ];
 
+/** The marks that change when "web" is the tab on screen. */
+const splitMarks: Partial<Record<number, Mark>> = { 1: "run", 4: "active" };
+
 export const scenes: Scene[] = [
   {
     key: "arvore",
@@ -59,6 +63,7 @@ export const scenes: Scene[] = [
     active: 1,
     panes: [
       {
+        tab: 1,
         focus: true,
         lines: [
           prompt("api", [["lk", Y], [" spawn --title testes -- cargo test"]]),
@@ -84,10 +89,11 @@ export const scenes: Scene[] = [
     label: "Tela dividida",
     workspace: "abas",
     title: "web — lkterm",
-    tabs: tree.map((tab) => ({ ...tab, mark: tab.id === 4 ? "active" : tab.id === 1 ? "run" : tab.mark })),
+    tabs: tree.map((tab) => ({ ...tab, mark: splitMarks[tab.id] ?? tab.mark })),
     active: 4,
     panes: [
       {
+        tab: 4,
         focus: true,
         lines: [
           prompt("web", [["npm", Y], [" run dev"]]),
@@ -101,6 +107,7 @@ export const scenes: Scene[] = [
         ],
       },
       {
+        tab: 5,
         lines: [
           prompt("build", [["cargo", Y], [" test"]]),
           "running 148 tests",
@@ -128,6 +135,7 @@ export const scenes: Scene[] = [
     active: 1,
     panes: [
       {
+        tab: 1,
         focus: true,
         lines: [
           prompt("api", [["lk", Y], [' claude --split right "revise o PR"']]),
@@ -142,6 +150,7 @@ export const scenes: Scene[] = [
         ],
       },
       {
+        tab: 2,
         lines: [
           [["> ", D], ["revise o PR"]],
           "",
@@ -168,6 +177,7 @@ export const scenes: Scene[] = [
     menu: true,
     panes: [
       {
+        tab: 1,
         focus: true,
         lines: [
           [["# o workspace guarda as abas a cada mudança", D]],
@@ -195,6 +205,7 @@ export const scenes: Scene[] = [
     asleep: true,
     panes: [
       {
+        tab: 2,
         focus: true,
         lines: [
           [["> ", D], ["revise o PR"]],

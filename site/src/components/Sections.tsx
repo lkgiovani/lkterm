@@ -177,7 +177,7 @@ export function Shortcuts() {
 const restored = [
   ["●", "text-term-violet", 0, "api", "~/projetos/api"],
   ["z", "text-dim", 1, "revisor", "claude --resume"],
-  ["●", "text-term-purple", 0, "web", "C:\\web"],
+  ["●", "text-term-purple", 0, "web", String.raw`C:\web`],
 ] as const;
 
 export function Workspaces() {
@@ -251,6 +251,8 @@ export function Workspaces() {
 
 /* ---------- Claude Code ---------- */
 
+const copyLabels = { "": "Copiar", ok: "Copiado", fail: "Selecione e copie" };
+
 const snippet = `id=$(lk claude "rode os testes e corrija o que falhar")
 lk ask $id                        # mostra o que é novo
 lk ask $id "agora faça o commit"  # só a resposta
@@ -280,14 +282,14 @@ export function Claude() {
       <div className="mt-14 grid gap-6 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
         <Reveal className="overflow-hidden rounded-2xl border border-line bg-surface">
           <div className="flex items-center border-b border-line py-2 pr-2 pl-5 text-sm text-dim">
-            Um Claude abre outro
+            <span>Um Claude abre outro</span>
             <button
               type="button"
               onClick={copy}
               className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-md px-3 text-[13px] text-dim transition-colors hover:bg-muted hover:text-fg focus-visible:outline-2 focus-visible:outline-neon"
             >
               {copied === "ok" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-              {copied === "ok" ? "Copiado" : copied === "fail" ? "Selecione e copie" : "Copiar"}
+              {copyLabels[copied]}
             </button>
           </div>
           <pre className="overflow-x-auto p-5 font-mono text-[13.5px] leading-[1.8] text-[#e2dfe6]">{snippet}</pre>
@@ -335,7 +337,7 @@ const rows: [string, Cell, Cell][] = [
   ["Volta as abas, as pastas e as conversas", "Workspaces", "Em parte"],
 ];
 
-function Value({ cell }: { cell: Cell }) {
+function Value({ cell }: Readonly<{ cell: Cell }>) {
   if (cell === true) return <Check className="mx-auto size-4 text-fg" aria-label="Sim" />;
   if (cell === false) return <Minus className="mx-auto size-4 text-dim" aria-label="Não" />;
   return <span>{cell}</span>;
@@ -395,7 +397,7 @@ const questions = [
   ],
   [
     "Posso arrastar um arquivo para o terminal?",
-    "Sim. Solte o arquivo na janela, e o caminho dele entra na aba em foco: C:\\... no PowerShell e /mnt/c/... no WSL, com aspas quando o nome tem espaço. No Claude Code, uma imagem arrastada vira anexo.",
+    String.raw`Sim. Solte o arquivo na janela, e o caminho dele entra na aba em foco: C:\... no PowerShell e /mnt/c/... no WSL, com aspas quando o nome tem espaço. No Claude Code, uma imagem arrastada vira anexo.`,
   ],
   [
     "Como atualizo?",
@@ -403,7 +405,7 @@ const questions = [
   ],
   [
     "Onde ficam os meus dados?",
-    "Em %APPDATA%\\lkterm: as preferências, as contas do Claude e os workspaces. A única conexão do lkterm é a procura de atualização no GitHub, e só quando você pede.",
+    String.raw`Em %APPDATA%\lkterm: as preferências, as contas do Claude e os workspaces. A única conexão do lkterm é a procura de atualização no GitHub, e só quando você pede.`,
   ],
 ];
 
@@ -480,7 +482,7 @@ export function Footer() {
         <div>
           <span className="flex items-center gap-2 font-mono text-[15px] font-medium">
             <img src={asset("img/icon.png")} alt="" className="size-6" />
-            lkterm
+            <span>lkterm</span>
           </span>
           <p className="mt-3 max-w-xs text-sm leading-relaxed text-dim">Terminal para Windows com abas em árvore. Feito em Rust com iced.</p>
           <a href={links.repo} className="mt-5 inline-flex items-center gap-2 text-sm text-dim hover:text-fg">

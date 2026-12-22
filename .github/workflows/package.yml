@@ -79,8 +79,14 @@ jobs:
           apt-get install -y --no-install-recommends build-essential ca-certificates curl git xz-utils
       - uses: actions/checkout@v7
       - name: Rust
+        env:
+          RUSTUP_VERSION: 1.29.4
+          RUSTUP_SHA256: dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
         run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          curl --proto '=https' --tlsv1.2 -sSf -o /tmp/rustup-init "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/x86_64-unknown-linux-gnu/rustup-init"
+          echo "$RUSTUP_SHA256  /tmp/rustup-init" | sha256sum --check
+          chmod +x /tmp/rustup-init
+          /tmp/rustup-init -y --profile minimal --default-toolchain stable
           echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build
@@ -116,13 +122,18 @@ jobs:
   arch:
     needs: linux
     runs-on: ubuntu-latest
-    container: archlinux:latest
+    # The image only starts the job: the first step updates it to the Arch of
+    # today.
+    container: archlinux:base-20261220.0.641360
     defaults:
       run:
         shell: bash
     steps:
       - name: Tools
-        run: pacman -Syu --noconfirm --needed base-devel xorg-server-xvfb
+        run: |
+          # The keys first: those of an old image do not know new packagers.
+          pacman -Sy --noconfirm --needed archlinux-keyring
+          pacman -Su --noconfirm --needed base-devel xorg-server-xvfb
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
