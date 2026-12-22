@@ -39,7 +39,7 @@ e o arquivo antigo (`lkterm-dev.old-<número>.exe`) some em uma instalação dep
 O build Linux (`cargo run`) também abre a janela, pelo WSLg. Ele serve para testar a lógica
 das abas sem abrir nada no Windows.
 
-Os testes em `src/app/tests.rs` usam a janela sem abrir nenhuma: eles montam a tela, clicam
+Os testes em `src/app/tests/` usam a janela sem abrir nenhuma: eles montam a tela, clicam
 no que ela mostra e digitam. Eles rodam em Linux e macOS, com um `sh` em cada aba.
 Para ver a tela de alguns passos, peça as imagens:
 
@@ -114,30 +114,32 @@ Cargo.toml            workspace, versões em comum e o pacote da janela
 build.rs              põe o ícone no lkterm.exe
 src/                  a janela (binário lkterm)
   main.rs             ponto de entrada
-  app.rs              estado, mensagens e o que a janela mostra
-  app/tab.rs          uma aba: terminal, título, estado do programa
-  app/tabs.rs         abrir, selecionar e fechar abas
-  app/arrange.rs      mover, renomear e dividir a tela
-  app/shortcut.rs     atalhos de teclado
-  app/remote.rs       pedidos do comando lk
-  app/sleep.rs        abas do Claude que dormem e acordam
-  app/workspace.rs    salvar e abrir de novo as abas de um workspace
-  app/settings.rs     página de configurações: terminal padrão, sono, atualizar e desinstalar
-  app/icon.rs         ícone da janela
-  app/tests.rs        testes que usam a janela sem tela
+  app/                a aplicação
+    mod.rs            o estado e a abertura da janela
+    message.rs        tudo que pode acontecer na janela
+    update.rs         o que cada mensagem faz
+    view.rs           monta a tela
+    events.rs         o que a janela escuta: teclado, mouse, foco
+    shortcut.rs       atalhos de teclado
+    remote.rs         pedidos do comando lk
+    icon.rs           ícone da janela
+    tabs/             uma aba, e o que o usuário faz com ela: abrir, dividir, mover,
+                      renomear, arrastar, copiar e colar
+    claude/           avisos e notificações do Claude, e abas que dormem e acordam
+    pages/            o que abre sobre as abas: menu, paleta, busca e configurações
+    workspace/        criar e abrir workspaces; saved.rs grava e abre de novo as abas
+    tests/            testes que usam a janela sem tela, um arquivo por assunto
   data/               dados e regras, sem desenho
-    tree.rs           a árvore de abas
-    agent.rs          as sessões do Claude de cada aba, pelos hooks
-    split.rs          as abas que dividem a tela
-    profile.rs        perfis e distribuições do WSL
-    launch.rs         programa e ambiente de cada aba
-    prefs.rs          zoom, largura da barra, terminal padrão e sono, salvos em arquivo
-    workspace.rs      o arquivo de cada workspace
-    update.rs         procura, baixa e instala uma versão nova
-    install.rs        como esta cópia foi instalada, e o desinstalador
+    tabs/             a árvore, as divisões, as sessões do Claude e o arquivo do workspace
+    shell/            perfis e distribuições do WSL, programa e ambiente de cada aba,
+                      caminhos de arquivo
+    system/           instalação, atualização e preferências
+    find.rs           a busca da paleta
   view/               partes da tela
-    sidebar.rs        a barra com a árvore e a marca de divisão
-    menu.rs           menu do botão direito e a página de escolher o terminal
+    sidebar/          a barra com a árvore e a marca de divisão
+    menu/             menu do botão direito e as páginas dele
+    palette.rs        paleta de comandos
+    search.rs         campo da busca
     welcome.rs        tela sem abas
     asleep.rs         aviso sobre o terminal de uma aba que dorme
     settings.rs       página de configurações
@@ -164,6 +166,9 @@ scripts/release.sh    prepara uma versão
 scripts/icon.sh       desenha os arquivos do ícone e as imagens do instalador
 .github/workflows/    ci, package (build e instalador) e release
 ```
+
+Um módulo com partes é uma pasta com `mod.rs`. Testes longos ficam em `tests.rs`, na pasta do
+módulo.
 
 A organização segue projetos conhecidos em Rust:
 

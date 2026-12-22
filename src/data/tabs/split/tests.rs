@@ -1,0 +1,192 @@
+use super::*;
+
+#[test]
+fn a_tab_without_a_group_is_alone() {
+    let splits = Splits::default();
+
+    assert!(splits.group_of(1).is_none());
+    assert_eq!(splits.shown_with(1), [1]);
+}
+
+#[test]
+fn a_docked_tab_shares_the_screen() {
+    let mut splits = Splits::default();
+
+    assert!(splits.dock(2, 1, Side::Right));
+    assert_eq!(splits.shown_with(1), [1, 2]);
+    assert_eq!(splits.shown_with(2), [1, 2]);
+    assert!(splits.dock(3, 2, Side::Below));
+    assert_eq!(splits.shown_with(1), [1, 2, 3]);
+    assert_eq!(splits.shown_with(4), [4]);
+}
+
+#[test]
+fn the_side_sets_the_axis_of_the_line() {
+    let mut splits = Splits::default();
+    splits.dock(2, 1, Side::Right);
+    splits.dock(4, 3, Side::Below);
+
+    let axis = |tab| match splits.group_of(tab).unwrap().panes.layout() {
+        pane_grid::Node::Split { axis, .. } => *axis,
+        pane_grid::Node::Pane(_) => panic!("a group has a split"),
+    };
+    assert_eq!(axis(1), Axis::Vertical);
+    assert_eq!(axis(3), Axis::Horizontal);
+}
+
+#[test]
+fn a_tab_cannot_share_the_screen_with_itself() {
+    let mut splits = Splits::default();
+
+    assert!(!splits.dock(1, 1, Side::Right));
+    assert!(splits.group_of(1).is_none());
+}
+
+#[test]
+fn a_group_with_one_tab_left_is_gone() {
+    let mut splits = Splits::default();
+    splits.dock(2, 1, Side::Right);
+    splits.dock(3, 1, Side::Below);
+
+    // Tab 1 is at the left, above tab 3. Tab 2 is at the right. The
+    // tab that gets the place of a tab is the first one beside it.
+    assert_eq!(splits.undock(2), Some(1));
+    assert_eq!(splits.shown_with(1), [1, 3]);
+    assert_eq!(splits.undock(1), Some(3));
+    assert!(splits.group_of(3).is_none());
+    assert_eq!(splits.undock(3), None);
+}
+
+#[test]
+fn a_tab_goes_to_each_of_the_four_sides() {
+    // The corners of the new tab and of the other one, in a square
+    // with sides of 100.
+    for (side, new, other) in [
+        (Side::Right, (50.0, 0.0), (0.0, 0.0)),
+        (Side::Left, (0.0, 0.0), (50.0, 0.0)),
+        (Side::Below, (0.0, 50.0), (0.0, 0.0)),
+        (Side::Above, (0.0, 0.0), (0.0, 50.0)),
+    ] {
+        let mut splits = Splits::default();
+        assert!(splits.dock(2, 1, side));
+
+        let panes = &splits.group_of(1).unwrap().panes;
+        let places = panes
+            .layout()
+            .pane_regions(0.0, 0.0, iced::Size::new(100.0, 100.0));
+        let corner = |tab| {
+            let (pane, _) = panes.iter().find(|&(_, &shown)| shown == tab)?;
+
+            places.get(pane).map(|place| (place.x, place.y))
+        };
+        assert_eq!(corner(2), Some(new), "{side:?}");
+        assert_eq!(corner(1), Some(other), "{side:?}");
+    }
+}
+
+#[test]
+fn a_tab_moves_from_one_group_to_another() {
+    let mut splits = Splits::default();
+    splits.dock(2, 1, Side::Right);
+    splits.dock(4, 3, Side::Right);
+    splits.dock(5, 3, Side::Right);
+
+    assert!(splits.dock(4, 1, Side::Below));
+    assert_eq!(splits.shown_with(1), [1, 2, 4]);
+    assert_eq!(splits.shown_with(3), [3, 5]);
+    // The two tabs of a group change sides: the group is made again.
+    assert!(splits.dock(5, 3, Side::Below));
+    assert_eq!(splits.shown_with(3), [3, 5]);
+}
+
+#[test]
+fn each_group_has_its_own_key() {
+    let mut splits = Splits::default();
+    splits.dock(2, 1, Side::Right);
+    let first = splits.group_of(1).unwrap().key;
+    splits.undock(2);
+    splits.dock(2, 1, Side::Right);
+    splits.dock(4, 3, Side::Right);
+
+    assert_ne!(splits.group_of(1).unwrap().key, first);
+    assert_ne!(
+        splits.group_of(1).unwrap().key,
+        splits.group_of(3).unwrap().key
+    );
+}
+
+#[test]
+fn a_layout_makes_the_same_groups_again() {
+    let mut splits = Splits::default();
+    splits.dock(2, 1, Side::Right);
+    splits.dock(3, 2, Side::Below);
+    splits.dock(5, 4, Side::Left);
+    let key = splits.group_of(1).unwrap().key;
+    let Node::Split { id, .. } = *splits.group_of(1).unwrap().panes.layout() else {
+        panic!("a group has a split");
+    };
+    splits.resize(key, id, 0.3);
+
+    let layouts = splits.layouts();
+    assert_eq!(
+        layouts[0],
+        Layout::Split {
+            vertical: true,
+            ratio: 0.3,
+            a: Box::new(Layout::Tab(1)),
+            b: Box::new(Layout::Split {
+                vertical: false,
+                ratio: 0.5,
+                a: Box::new(Layout::Tab(2)),
+                b: Box::new(Layout::Tab(3)),
+            }),
+        }
+    );
+
+    // The tabs of a new window have other ids.
+    let mut again = Splits::default();
+    for layout in &layouts {
+        let moved = layout.map(&|tab| Some(tab + 10)).unwrap();
+        assert!(again.add(&moved));
+    }
+    assert_eq!(again.shown_with(11), [11, 12, 13]);
+    assert_eq!(again.shown_with(14), [15, 14]);
+    assert_eq!(
+        again.layouts()[0].map(&|tab| Some(tab - 10)).unwrap(),
+        layouts[0]
+    );
+}
+
+#[test]
+fn a_layout_that_does_not_fit_makes_no_group() {
+    let mut splits = Splits::default();
+    assert!(!splits.add(&Layout::Tab(1)));
+    splits.dock(2, 1, Side::Right);
+    let pair = |a, b| Layout::Split {
+        vertical: true,
+        ratio: 0.5,
+        a: Box::new(Layout::Tab(a)),
+        b: Box::new(Layout::Tab(b)),
+    };
+
+    assert!(!splits.add(&pair(1, 3)));
+    assert!(!splits.add(&pair(4, 4)));
+    assert!(splits.add(&pair(3, 4)));
+}
+
+#[test]
+fn resize_changes_the_line_of_that_group() {
+    let mut splits = Splits::default();
+    splits.dock(2, 1, Side::Right);
+    let key = splits.group_of(1).unwrap().key;
+    let pane_grid::Node::Split { id, .. } = *splits.group_of(1).unwrap().panes.layout() else {
+        panic!("a group has a split");
+    };
+
+    splits.resize(key, id, 0.25);
+
+    assert!(matches!(
+        splits.group_of(1).unwrap().panes.layout(),
+        pane_grid::Node::Split { ratio, .. } if *ratio == 0.25
+    ));
+}

@@ -7,8 +7,9 @@ mod theme;
 mod view;
 mod widget;
 
-use app::App;
 use iced::{Size, window};
+
+use app::App;
 
 fn main() -> iced::Result {
     // The software renderer needs about a quarter of the memory of the GPU one.
@@ -20,7 +21,7 @@ fn main() -> iced::Result {
 
     // The zoom scales the window too. Divide by it, so the window opens
     // with the same size on screen for every zoom.
-    let zoom = data::prefs::Prefs::load().zoom;
+    let zoom = data::system::prefs::Prefs::load().zoom;
     let window = window::Settings {
         size: Size::new(1280.0 / zoom, 720.0 / zoom),
         platform_specific: platform(),

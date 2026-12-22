@@ -12,10 +12,10 @@ use iced_term::BackendCommand;
 use lkterm_ipc::{NodeInfo, NodeState, Position, Request, Response, Spawn};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
-use super::attention::Attention;
+use super::claude::attention::Attention;
 use super::{App, Message};
-use crate::data::profile;
-use crate::data::tree::NodeId;
+use crate::data::shell::profile;
+use crate::data::tabs::tree::NodeId;
 
 /// How long the socket thread waits for the application to answer.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(5);

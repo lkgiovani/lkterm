@@ -76,7 +76,7 @@ codegen-units = 1
 strip = true
 
 [dev-dependencies]
-# Shows the window without a screen and presses on it. See src/app/tests.rs.
+# Shows the window without a screen and presses on it. See src/app/tests/.
 iced_test = "0.14"
 # The renderer by itself, and the pixels it writes to. See tests/renderer.rs.
 iced_tiny_skia = "0.14"

@@ -7,9 +7,9 @@ use iced_term::TermMode;
 use iced_term::bindings::{Binding, BindingAction, InputKind};
 
 use super::{Message, palette, search, settings};
-use crate::data::prefs::Zoom;
-use crate::data::profile::SHORTCUTS as PROFILE_SHORTCUTS;
-use crate::data::split::Side;
+use crate::data::shell::profile::SHORTCUTS as PROFILE_SHORTCUTS;
+use crate::data::system::prefs::Zoom;
+use crate::data::tabs::split::Side;
 
 /// All tab shortcuts use these modifiers, and no other.
 const SHORTCUT_MODIFIERS: Modifiers = Modifiers::CTRL.union(Modifiers::SHIFT);

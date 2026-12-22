@@ -4,10 +4,10 @@ use iced::widget::{button, column, container, row, scrollable, space, text};
 use iced::{Alignment, Background, Border, Color, Element, Length};
 
 use crate::app::settings::{Message, Settings, Update};
-use crate::data::install;
-use crate::data::prefs::{Prefs, SLEEP_CHOICES};
-use crate::data::profile::Profile;
-use crate::data::update::Version;
+use crate::data::shell::profile::Profile;
+use crate::data::system::install;
+use crate::data::system::prefs::{Prefs, SLEEP_CHOICES};
+use crate::data::system::update::Version;
 use crate::theme::ui;
 
 /// The text does not get wider than this. A long line is hard to read.

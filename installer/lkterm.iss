@@ -18,7 +18,7 @@
 #endif
 
 [Setup]
-; src\data\install.rs reads the registry key of this id. Never change it:
+; src\data\system\install.rs reads the registry key of this id. Never change it:
 ; a new id is a new program for Windows, and the old one stays installed.
 AppId={{AB3AC631-8506-403B-A614-C6A0C32C82B7}
 AppName=lkterm
@@ -123,7 +123,7 @@ Name: "{autoprograms}\lkterm"; Filename: "{app}\lkterm.exe"
 Name: "{autodesktop}\lkterm"; Filename: "{app}\lkterm.exe"; Tasks: desktopicon
 
 [Registry]
-; lkterm writes this key for its notifications. See src\app\notify.rs.
+; lkterm writes this key for its notifications. See src\app\claude\notify.rs.
 Root: HKCU; Subkey: "Software\Classes\AppUserModelId\lkgiovani.lkterm"; Flags: dontcreatekey uninsdeletekey
 
 [Run]
@@ -137,7 +137,7 @@ Type: filesandordirs; Name: "{userappdata}\lkterm"
 
 [Code]
 const
-  { A window of an installed lkterm holds this mutex. src\data\install.rs
+  { A window of an installed lkterm holds this mutex. src\data\system\install.rs
     creates it. }
   RunningMutex = 'lkterm-running';
   { The key where Windows keeps the data of this program. }
@@ -193,7 +193,7 @@ begin
 
   { The standard uninstaller asks with message boxes. /SILENT turns them
     off, and /PAGES turns on the pages below. Windows runs this command.
-    src\data\install.rs reads the path in it. }
+    src\data\system\install.rs reads the path in it. }
   if CurStep = ssPostInstall then
     RegWriteStringValue(HKCU, ExpandConstant(UninstallKey), 'UninstallString',
       '"' + ExpandConstant('{uninstallexe}') + '" /SILENT /PAGES=all');

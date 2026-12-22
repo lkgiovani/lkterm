@@ -4,7 +4,7 @@ use iced::widget::{button, container, row, text};
 use iced::{Alignment, Background, Border, Element, Length};
 
 use crate::app::Message;
-use crate::data::tree::NodeId;
+use crate::data::tabs::tree::NodeId;
 use crate::theme::ui;
 
 /// A note at the top of the terminal of tab `id`, with a button that wakes
