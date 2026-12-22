@@ -911,7 +911,7 @@ impl App {
         self.menu = Some(Menu {
             position,
             target: Target::Terminal {
-                can_copy: !tab.term.selection().is_empty(),
+                can_copy: tab.copy_text().is_some(),
                 has_children: self.tree.has_children(id),
                 in_split: self.splits.group_of(id).is_some(),
             },
@@ -958,17 +958,10 @@ impl App {
     }
 
     fn copy(&self) -> Task<Message> {
-        let selection = self
-            .active
+        self.active
             .and_then(|id| self.tabs.get(&id))
-            .map(|tab| tab.term.selection())
-            .unwrap_or_default();
-
-        if selection.is_empty() {
-            Task::none()
-        } else {
-            iced::clipboard::write(selection)
-        }
+            .and_then(Tab::copy_text)
+            .map_or_else(Task::none, iced::clipboard::write)
     }
 
     fn paste(&mut self, text: Option<String>) {

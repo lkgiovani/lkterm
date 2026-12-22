@@ -2229,3 +2229,27 @@ fn a_path_in_a_tab_gives_the_address_of_its_file() {
     // A directory is not a file.
     assert_eq!(window.app.file_url(id, "./src"), None);
 }
+
+#[test]
+fn the_menu_copies_the_text_that_a_program_selected() {
+    use iced_term::{AlacrittyEvent, BackendCommand, ClipboardType, MouseButton};
+
+    let mut window = Window::with_tabs(&["um"]);
+    let id = window.app.active.unwrap();
+    let copy = |window: &Window| window.app.tabs[&id].copy_text();
+    let event = |command| Message::Terminal(iced_term::Event::BackendCall(id, command));
+    assert_eq!(copy(&window), None);
+
+    let store = AlacrittyEvent::ClipboardStore(ClipboardType::Clipboard, "texto".to_string());
+    window.ask(event(BackendCommand::ProcessAlacrittyEvent(store)));
+    assert_eq!(copy(&window).as_deref(), Some("texto"));
+
+    // The next click of the program ends its selection.
+    window.ask(event(BackendCommand::MouseReport(
+        MouseButton::LeftButton,
+        keyboard::Modifiers::empty(),
+        iced_term::AlacrittyPoint::default(),
+        true,
+    )));
+    assert_eq!(copy(&window), None);
+}

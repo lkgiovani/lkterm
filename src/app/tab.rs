@@ -28,6 +28,9 @@ pub(super) struct Tab {
     pub(super) last_output: Instant,
     /// The tab printed something while it was not on screen.
     pub(super) unread: bool,
+    /// The text that the program copied last, while its own selection is
+    /// on screen. A program that has the mouse selects text by itself.
+    pub(super) copied: Option<String>,
     /// The Claude of the tab needs the user.
     pub(super) attention: Option<Attention>,
     /// Keep the tab after its program ends, so the result can be read.
@@ -64,6 +67,7 @@ impl Tab {
             exit_code: None,
             last_output: Instant::now(),
             unread: false,
+            copied: None,
             attention: None,
             keep_after_exit,
             agents: Agents::default(),
@@ -79,6 +83,14 @@ impl Tab {
             NodeState::Running => self.agents.resumable(),
             _ => None,
         }
+    }
+
+    /// What "Copiar" takes: the selection of the terminal, or the text that
+    /// the program selected.
+    pub(super) fn copy_text(&self) -> Option<String> {
+        Some(self.term.selection())
+            .filter(|text| !text.is_empty())
+            .or_else(|| self.copied.clone())
     }
 
     pub(super) fn is_asleep(&self) -> bool {

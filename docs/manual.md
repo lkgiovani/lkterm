@@ -615,6 +615,16 @@ O item Colar cola texto. Para uma imagem no Claude Code, use `Alt+V`.
 Para mostrar um print ao Claude Code: copie a imagem (`Win+Shift+S`) e aperte `Alt+V` no Claude.
 O próprio Claude Code lê a imagem da área de transferência. O lkterm só entrega a tecla.
 
+### Copiar de um programa que usa o mouse
+
+O Claude Code em tela inteira, o `vim` e o `tmux` podem receber o mouse. Então quem seleciona é o
+programa, e não o lkterm.
+
+- Se o programa copia a seleção (OSC 52), o texto vai para a área de transferência do Windows. O
+  item Copiar do menu também usa esse texto.
+- Segure `Shift` e arraste para selecionar pelo lkterm, em qualquer programa. Depois use
+  `Ctrl+Shift+C` ou o menu.
+
 ### Arrastar um arquivo
 
 Arraste um arquivo do Explorer para a janela. O caminho dele entra na aba em foco, como se você

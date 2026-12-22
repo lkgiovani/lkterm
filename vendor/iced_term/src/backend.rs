@@ -298,6 +298,11 @@ impl Backend {
                 action = self.process_link_action(&term, link_action, point);
             },
             Command::MouseReport(button, modifiers, point, pressed) => {
+                // lkterm: a click for the program ends the selection that
+                // the user made with Shift.
+                if pressed && matches!(button, MouseButton::LeftButton) {
+                    term.selection = None;
+                }
                 self.process_mouse_report(button, modifiers, point, pressed);
             },
         };

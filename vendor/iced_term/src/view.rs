@@ -201,7 +201,11 @@ impl<'a> TerminalView<'a> {
         layout_position: Point,
         commands: &mut Vec<Command>,
     ) {
-        let cmd = if terminal_mode.intersects(TermMode::MOUSE_MODE) {
+        // lkterm: with Shift, the mouse selects text of the terminal, also
+        // when the program asked for the mouse.
+        state.selects = state.keyboard_modifiers.shift()
+            || !terminal_mode.intersects(TermMode::MOUSE_MODE);
+        let cmd = if !state.selects {
             Command::MouseReport(
                 MouseButton::LeftButton,
                 state.keyboard_modifiers,
@@ -251,7 +255,9 @@ impl<'a> TerminalView<'a> {
         // Handle command or selection update based on terminal mode and modifiers
         if state.is_dragged {
             let terminal_mode = terminal_content.terminal_mode;
-            let cmd = if terminal_mode.intersects(TermMode::MOUSE_MOTION) {
+            let cmd = if terminal_mode.intersects(TermMode::MOUSE_MOTION)
+                && !state.selects
+            {
                 Command::MouseReport(
                     MouseButton::LeftMove,
                     state.keyboard_modifiers,
@@ -281,7 +287,9 @@ impl<'a> TerminalView<'a> {
     ) {
         state.is_dragged = false;
 
-        if terminal_mode.intersects(TermMode::MOUSE_MODE) {
+        // lkterm: the program did not get the press of a selection.
+        let selects = std::mem::take(&mut state.selects);
+        if terminal_mode.intersects(TermMode::MOUSE_MODE) && !selects {
             commands.push(Command::MouseReport(
                 MouseButton::LeftButton,
                 state.keyboard_modifiers,
@@ -451,10 +459,11 @@ impl<'a> TerminalView<'a> {
                 }
             },
             BindingAction::Copy => {
-                clipboard.write(
-                    ClipboardKind::Standard,
-                    self.term.backend.selectable_content(),
-                );
+                // lkterm: without a selection the clipboard stays as it is.
+                let selection = self.term.backend.selectable_content();
+                if !selection.is_empty() {
+                    clipboard.write(ClipboardKind::Standard, selection);
+                }
             },
             _ => {},
         };
@@ -880,6 +889,8 @@ struct TerminalViewState {
     terminal: u64,
     focus: bool,
     is_dragged: bool,
+    /// The drag selects text. Otherwise it is for the program.
+    selects: bool,
     last_click: Option<mouse::Click>,
     scroll_pixels: f32,
     keyboard_modifiers: Modifiers,
@@ -897,6 +908,7 @@ impl TerminalViewState {
             terminal,
             focus: false,
             is_dragged: false,
+            selects: false,
             last_click: None,
             scroll_pixels: 0.0,
             keyboard_modifiers: Modifiers::empty(),
@@ -1376,6 +1388,44 @@ mod tests {
     mod handle_button_released_tests {
         use super::*;
         use alacritty_terminal::index::{Column, Line};
+
+        #[test]
+        fn shift_selects_text_of_a_program_with_the_mouse() {
+            let mut state = TerminalViewState::new();
+            state.keyboard_modifiers = Modifiers::SHIFT;
+            let mode = TermMode::MOUSE_MODE;
+            let content = RenderableContent {
+                terminal_mode: mode,
+                ..RenderableContent::default()
+            };
+            let mut commands = Vec::new();
+
+            TerminalView::handle_left_button_pressed(
+                &mut state,
+                &mode,
+                Point::new(1.0, 1.0),
+                Point::ORIGIN,
+                &mut commands,
+            );
+            TerminalView::handle_cursor_moved(
+                &mut state,
+                &content,
+                &Point::new(20.0, 1.0),
+                Point::ORIGIN,
+                &mut commands,
+            );
+            TerminalView::handle_button_released(
+                &mut state,
+                &mode,
+                &BindingsLayout::default(),
+                &mut commands,
+            );
+
+            assert!(matches!(
+                commands.as_slice(),
+                [Command::SelectStart(..), Command::SelectUpdate(..)]
+            ));
+        }
 
         #[test]
         fn mouse_mode_activated() {

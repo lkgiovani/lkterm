@@ -6,7 +6,7 @@ use std::time::Instant;
 use iced::Task;
 use iced_term::actions::Action;
 use iced_term::settings::{FontSettings, Settings, ThemeSettings};
-use iced_term::{AlacrittyEvent, BackendCommand, Terminal};
+use iced_term::{AlacrittyEvent, BackendCommand, ClipboardType, MouseButton, Terminal};
 use lkterm_ipc::NodeState;
 
 use super::attention::Attention;
@@ -236,6 +236,16 @@ impl App {
             BackendCommand::ProcessAlacrittyEvent(AlacrittyEvent::ChildExit(code)) => {
                 tab.exit_code = Some(*code);
             }
+            // The program copies a text (OSC 52).
+            BackendCommand::ProcessAlacrittyEvent(AlacrittyEvent::ClipboardStore(
+                ClipboardType::Clipboard,
+                text,
+            )) if !text.is_empty() => {
+                tab.copied = Some(text.clone());
+                return iced::clipboard::write(text.clone());
+            }
+            // A click ends the selection of the program.
+            BackendCommand::MouseReport(MouseButton::LeftButton, _, _, true) => tab.copied = None,
             BackendCommand::Resize(Some(layout), _) => new_layout = Some(*layout),
             _ => {}
         }
