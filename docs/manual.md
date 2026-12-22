@@ -7,6 +7,9 @@ Tudo o que o lkterm faz, e como usar. Para instalar, veja o [README](../README.m
 - [Tela dividida](#tela-dividida)
 - [Workspaces](#workspaces)
 - [Claude Code](#claude-code)
+- [Paleta de comandos](#paleta-de-comandos)
+- [Buscar no terminal](#buscar-no-terminal)
+- [Abrir um arquivo no VS Code](#abrir-um-arquivo-no-vs-code)
 - [Comando lk](#comando-lk)
 - [Perfis](#perfis)
 - [Menu do botão direito](#menu-do-botão-direito)
@@ -36,6 +39,8 @@ A barra à esquerda mostra a árvore. Cada linha tem o estado, o número e o tí
 | `●` verde | A aba imprimiu algo que você ainda não viu. |
 | `✓` cinza | O programa terminou com código 0. |
 | `✗` vermelho | O programa terminou com outro código. |
+| `!` amarelo | O Claude da aba espera uma resposta sua. Veja [Avisos do Claude](#avisos-do-claude). |
+| `◆` verde | O Claude da aba terminou, e você ainda não viu. |
 | `z` cinza | A aba dorme. Clique nela para acordar. Veja [Abas do Claude que dormem](#abas-do-claude-que-dormem). |
 
 Uma aba que está em uma divisão tem, no fim da linha, o desenho de uma janela com duas partes.
@@ -47,6 +52,10 @@ Veja [Tela dividida](#tela-dividida).
 | `Ctrl+Shift+1` a `Ctrl+Shift+9` | Nova aba no nível de cima, com o perfil desse número. |
 | `Ctrl+Shift+N` | Nova aba filha da aba atual, com o mesmo perfil dela. |
 | `Ctrl+Shift+W` | Fecha a aba atual e todas as filhas. |
+| `Ctrl+Shift+Z` | Reabre a última aba fechada. |
+| `Ctrl+Shift+A` | Vai para a próxima aba com um Claude que precisa de você. |
+| `Ctrl+Shift+F` | [Busca](#buscar-no-terminal) no terminal da aba. |
+| `Ctrl+Shift+P` | Abre a [paleta de comandos](#paleta-de-comandos). |
 | `Ctrl+Shift+↑` / `Ctrl+Shift+↓` | Aba anterior / próxima, na ordem da árvore. |
 | `Ctrl+Shift+E` | Divide a tela: uma filha nova à direita da aba atual. |
 | `Ctrl+Shift+O` | Divide a tela: uma filha nova abaixo da aba atual. |
@@ -58,6 +67,16 @@ No topo da barra, o botão `+` abre uma aba nova com o terminal padrão, e o bot
 a aba atual e as filhas.
 A janela continua aberta quando a última aba fecha. Ela mostra um botão para cada perfil.
 Os atalhos, a barra e o `lk` continuam funcionando. Feche a janela pelo `×` dela.
+
+### Reabrir uma aba fechada
+
+`Ctrl+Shift+Z` abre de novo a última aba fechada, com as filhas que fecharam junto. Aperte outra
+vez para a anterior. A janela lembra das últimas 20.
+
+- Um shell volta na mesma pasta. O texto da tela e o programa que rodava nele não voltam.
+- Uma aba com o Claude volta na mesma conversa. As filhas com o Claude voltam dormindo.
+- Uma aba que um programa fechou com `lk close` não entra na lista.
+- A lista acaba quando a janela fecha.
 
 ### Renomear uma aba
 
@@ -320,6 +339,23 @@ Copie o [`config.example.json`](../config.example.json) e mude os nomes:
 lk claude --account trabalho "revise o PR aberto"
 ```
 
+### Avisos do Claude
+
+A barra mostra qual Claude precisa de você:
+
+- `!` amarelo: ele espera uma resposta, por exemplo uma permissão. O Claude Code avisa uns
+  6 segundos depois do pedido. A marca sai quando você digita na aba.
+- `◆` verde: ele terminou enquanto você olhava outra coisa. A marca sai quando você abre a aba,
+  ou quando outro Claude lê a resposta com `lk ask` ou `lk read`.
+
+`Ctrl+Shift+A` vai para a próxima aba com marca: primeiro as que esperam, depois as que
+terminaram.
+
+Se o lkterm está sem foco, o ícone dele pisca na barra de tarefas. O fim de um Claude aberto com
+`lk claude` não faz piscar: quem abriu lê a resposta. Desligue em [Configurações](#configurações).
+
+Os avisos precisam dos [hooks](#abas-do-claude-que-dormem). O hook `Notification` é o da marca `!`.
+
 ### Abas do Claude que dormem
 
 Cada Claude Code ocupa uns 200 MB de memória, mesmo parado. Uma aba com o Claude parado dorme:
@@ -352,17 +388,50 @@ conta (`~/.claude/settings.json`, ou o da pasta de `CLAUDE_CONFIG_DIR`). Se o ar
     "SessionStart": [{ "hooks": [{ "type": "command", "command": "lk hook >/dev/null 2>&1 || true" }] }],
     "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "lk hook >/dev/null 2>&1 || true" }] }],
     "Stop": [{ "hooks": [{ "type": "command", "command": "lk hook >/dev/null 2>&1 || true" }] }],
+    "Notification": [{ "matcher": "permission_prompt|elicitation_dialog|elicitation_url_dialog", "hooks": [{ "type": "command", "command": "lk hook >/dev/null 2>&1 || true" }] }],
     "SessionEnd": [{ "hooks": [{ "type": "command", "command": "lk hook >/dev/null 2>&1 || true" }] }]
   }
 }
 ```
 
 - `lk hook` lê o que o Claude Code passa ao hook e avisa a aba: sessão nova, prompt,
-  resposta pronta, fim da sessão. Ele não imprime nada.
+  pedido de permissão, resposta pronta, fim da sessão. Ele não imprime nada.
 - Fora do lkterm, ele não faz nada.
 - O `|| true` protege o Claude quando o `lk` não existe ou é de uma versão sem `hook`.
 - Um Claude aberto antes dos hooks não dorme até mandar o primeiro prompt.
 - A aba volta com `claude --resume`. Argumentos do começo, como `--model`, não voltam.
+
+## Paleta de comandos
+
+`Ctrl+Shift+P` abre uma lista com as outras abas, as ações e os workspaces. Digite uma parte do
+nome: acentos e maiúsculas não importam, e as palavras podem vir em qualquer ordem. `aba 3` acha
+a aba 3.
+
+- `↑` e `↓` escolhem, `Enter` vai. Um clique também.
+- `Esc`, `Ctrl+Shift+P` ou um clique fora fecham.
+
+## Buscar no terminal
+
+`Ctrl+Shift+F`, ou o item Buscar do menu, abre um campo no canto da aba. A busca olha a tela e
+o texto que já subiu, sem diferenciar maiúsculas. Ela começa pelo fim, ou pelo texto selecionado.
+
+- `Enter` ou o botão `↑`: o resultado de cima.
+- `Shift+Enter` ou o botão `↓`: o resultado de baixo.
+- `Esc` fecha. O último resultado fica selecionado, pronto para copiar.
+
+Um programa que usa a tela inteira, como o `vim`, só tem a tela atual para a busca.
+
+## Abrir um arquivo no VS Code
+
+Segure `Ctrl` e passe o mouse em um caminho, como `src/app.rs:120`. Ele fica sublinhado. O clique
+abre o arquivo no VS Code, na linha.
+
+- Formatos: `pasta/arquivo.rs`, `arquivo.rs:12`, `arquivo.rs:12:5` e `arquivo.cs(12,5)`.
+- Um caminho relativo vale a partir da pasta do Claude da aba, ou da pasta do shell. Para a pasta
+  do shell, veja [A pasta de cada terminal](#a-pasta-de-cada-terminal).
+- Numa aba do WSL, o arquivo abre no VS Code ligado ao WSL. Isso usa a extensão WSL do VS Code.
+- O VS Code pode pedir uma confirmação para abrir o arquivo.
+- Nada acontece quando o arquivo não existe. Um nome com espaço não vira link.
 
 ## Comando lk
 
@@ -500,6 +569,7 @@ No terminal:
 | --- | --- |
 | Copiar | Copia a seleção. Fica cinza quando não há seleção. |
 | Colar | Cola o texto da área de transferência. |
+| Buscar | Abre a [busca](#buscar-no-terminal). |
 | Dividir à direita / Dividir abaixo | Abre uma filha nova e mostra as duas abas juntas. |
 | Tirar da divisão | Tira a aba da tela. As outras continuam divididas. Só aparece em uma aba dividida. |
 | Renomear aba | Abre o campo do título na barra. |
@@ -612,6 +682,9 @@ por exemplo uma distribuição removida, vale o primeiro da lista.
 
 **Abas do Claude.** O tempo que uma aba com o Claude parado espera, fora da tela, antes de
 dormir: Nunca, 10 min, 30 min, 1 h ou 2 h. O padrão é 30 min.
+
+**Avisos do Claude.** Liga e desliga o ícone que pisca na barra de tarefas. As marcas na barra
+aparecem sempre.
 
 **Workspaces.** A lista dos workspaces, com um botão "Apagar" em cada um. Apagar não fecha
 nenhuma aba: as abas desta janela só deixam de ser salvas. Um workspace aberto em outra janela

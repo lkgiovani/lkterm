@@ -42,6 +42,11 @@
 | **[Comando `lk`](docs/manual.md#comando-lk)** | Um programa dentro de uma aba cria, lê, espera e fecha outras abas. Assim um agente, como o Claude Code, roda tarefas em abas filhas e lê o resultado. |
 | **[Claude em abas filhas](docs/manual.md#claude-em-abas-filhas)** | `lk claude "tarefa"` abre um Claude Code novo em uma aba filha. `lk ask` conversa com ele e devolve só a resposta, para gastar poucos tokens. Um arquivo dá nome às contas. |
 | **[Abas do Claude dormem](docs/manual.md#abas-do-claude-que-dormem)** | Uma aba com o Claude parado e fora da tela dorme depois de 30 minutos. O programa fecha e libera a memória. Quando você abre a aba, o Claude volta na mesma conversa. |
+| **[Avisos do Claude](docs/manual.md#avisos-do-claude)** | A barra marca o Claude que terminou e o que espera uma resposta sua, e o ícone pisca na barra de tarefas. `Ctrl+Shift+A` vai para o próximo. |
+| **[Paleta de comandos](docs/manual.md#paleta-de-comandos)** | `Ctrl+Shift+P`: digite parte do nome e vá para uma aba, um workspace ou uma ação. |
+| **[Busca](docs/manual.md#buscar-no-terminal)** | `Ctrl+Shift+F` acha um texto na tela e no que já subiu. |
+| **[Reabrir aba](docs/manual.md#reabrir-uma-aba-fechada)** | `Ctrl+Shift+Z` traz a última aba fechada, na mesma pasta e na mesma conversa do Claude. |
+| **[Abrir no VS Code](docs/manual.md#abrir-um-arquivo-no-vs-code)** | `Ctrl` + clique em `src/app.rs:120` abre o arquivo nessa linha, no Windows e no WSL. |
 | **[Workspaces](docs/manual.md#workspaces)** | Um workspace guarda as abas da janela: a árvore, as divisões, a pasta de cada terminal e a conversa de cada Claude. Ao abrir o workspace de novo, as abas voltam, e cada Claude volta dormindo. Cada workspace pode ter a sua conta do Claude. |
 | **[Perfis](docs/manual.md#perfis)** | PowerShell e cada distribuição Linux do WSL. Cada perfil tem um número e um atalho. Você escolhe nas configurações qual deles abre em uma aba nova. |
 | **[Menu do botão direito](docs/manual.md#menu-do-botão-direito)** | No terminal: copiar, colar, dividir, renomear e fechar. Na barra: nova aba, nova filha, escolher o terminal, dividir, renomear, mover, subir, descer e fechar a aba clicada. |
