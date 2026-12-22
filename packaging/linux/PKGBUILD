@@ -1,0 +1,29 @@
+# Maintainer: lkgiovani <lkgiovani@users.noreply.github.com>
+#
+# Makes the package for Arch from the .tar.gz file of packaging/linux/build.sh.
+# Put that file next to this one, then:
+#   VERSION=1.2.3 makepkg
+# The result is lkterm-1.2.3-1-x86_64.pkg.tar.zst.
+pkgname=lkterm
+pkgver=${VERSION:?Give the version: VERSION=1.2.3 makepkg}
+pkgrel=1
+pkgdesc='Terminal with tabs in a tree'
+arch=('x86_64')
+url='https://github.com/lkgiovani/lkterm'
+license=('MIT')
+# lkterm opens the libraries of X11 and of Wayland while it runs. It is made
+# for this font.
+depends=('glibc' 'gcc-libs' 'libx11' 'libxcursor' 'libxi' 'libxkbcommon' 'libxkbcommon-x11' 'wayland' 'ttf-firacode-nerd')
+optdepends=('xdg-utils: open links and files')
+# The programs are ready: cargo stripped them.
+options=('!strip' '!debug')
+source=("lkterm-$pkgver-linux-x64.tar.gz")
+# The file comes from the same build, not from the network.
+sha256sums=('SKIP')
+
+package() {
+  mkdir -p "$pkgdir/usr"
+  cp -r "lkterm-$pkgver-linux-x64/bin" "lkterm-$pkgver-linux-x64/share" "$pkgdir/usr/"
+  # Arch has the font as a package.
+  rm -r "$pkgdir/usr/share/fonts" "$pkgdir/usr/share/licenses/lkterm/FiraCode-OFL"
+}

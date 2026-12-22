@@ -5,13 +5,14 @@
 <h1 align="center">lkterm</h1>
 
 <p align="center">
-  Terminal para Windows com <b>abas em árvore</b>, escrito em Rust.<br>
+  Terminal para Windows e Linux com <b>abas em árvore</b>, escrito em Rust.<br>
   Uma aba abre abas filhas, e o comando <code>lk</code> deixa um programa controlar as outras abas.
 </p>
 
 <p align="center">
   <a href="https://github.com/lkgiovani/lkterm/releases/latest"><img src="https://img.shields.io/github/v/release/lkgiovani/lkterm?label=download&color=db0069" alt="Download"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-130b1e" alt="Windows 10 e 11">
+  <img src="https://img.shields.io/badge/Linux-Debian%20%7C%20Ubuntu%20%7C%20Arch-130b1e" alt="Linux: Debian, Ubuntu e Arch">
   <img src="https://img.shields.io/badge/Rust-iced-130b1e" alt="Rust com iced">
   <img src="https://img.shields.io/badge/licen%C3%A7a-MIT-130b1e" alt="Licença MIT">
 </p>
@@ -60,6 +61,8 @@
 
 ## Instalar
 
+### Windows
+
 1. Abra a [página de releases](https://github.com/lkgiovani/lkterm/releases/latest).
 2. Baixe `lkterm-<versão>-setup.exe` e execute.
 
@@ -77,6 +80,26 @@ Requisitos:
 
 A mesma página tem um arquivo `.zip` com os programas, sem instalador. Extraia e abra
 `lkterm.exe`. Essa cópia não se atualiza sozinha.
+
+### Linux
+
+Baixe o arquivo do seu sistema na [página de releases](https://github.com/lkgiovani/lkterm/releases/latest).
+Todos são para x86-64.
+
+| Sistema | Arquivo | Comando |
+| --- | --- | --- |
+| Debian 12, Ubuntu 22.04 ou mais novo | `.deb` | `sudo apt install ./lkterm_<versão>_amd64.deb` |
+| Arch | `.pkg.tar.zst` | `sudo pacman -U lkterm-<versão>-1-x86_64.pkg.tar.zst` |
+| Outros, com glibc 2.35 ou mais nova | `.tar.gz` | `mkdir -p ~/.local && tar xzf lkterm-<versão>-linux-x64.tar.gz --strip-components=1 -C ~/.local` |
+
+A fonte FiraCode Nerd Font vem junto. No Arch, ela vem do pacote `ttf-firacode-nerd`.
+
+Diferenças no Linux:
+
+- O perfil é o shell da variável `SHELL`.
+- O lkterm avisa que há versão nova, mas não se atualiza sozinho. Instale o pacote novo.
+- O Claude que espera por você marca a aba e pede atenção na barra de tarefas. A notificação do
+  sistema só existe no Windows.
 
 ## Primeiros passos
 

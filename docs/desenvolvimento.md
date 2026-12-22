@@ -54,9 +54,9 @@ scripts/release.sh 0.2.0        # grava a versão, faz o commit e a tag
 git push origin main v0.2.0     # o GitHub compila e publica
 ```
 
-A tag inicia o workflow `release`. Ele compila para Windows, monta o instalador e o `.zip`,
-testa o instalador e cria a release com os arquivos e as somas SHA-256. A tag precisa ser igual
-à versão do `Cargo.toml`. O script cuida disso.
+A tag inicia o workflow `release`. Ele compila para Windows e Linux, monta o instalador, o `.zip`
+e os pacotes, testa tudo e cria a release com os arquivos e as somas SHA-256. A tag precisa ser
+igual à versão do `Cargo.toml`. O script cuida disso.
 
 Cada push também roda o workflow `ci`: formato, lints, testes e o mesmo build com instalador.
 O teste do instalador (`installer/test.ps1`) instala, atualiza com uma janela aberta e
@@ -66,6 +66,18 @@ O instalador usa o [Inno Setup](https://jrsoftware.org/isinfo.php) 6.7 ou mais n
 As telas usam as cores do lkterm. As imagens vêm de `installer/wizard.svg` e `assets/icon.svg`:
 depois de mudar um deles, rode `scripts/icon.sh`. Para montar à mão no
 Windows: `iscc /DAppVersion=0.2.0 installer\lkterm.iss`.
+
+### Pacotes para Linux
+
+O workflow `package` compila no Ubuntu 22.04. Um programa precisa da glibc do sistema onde foi
+compilado, ou de uma mais nova, então o sistema antigo serve para mais distribuições.
+
+- `packaging/linux/build.sh` monta o `.tar.gz` e o `.deb` em `dist/`, com a fonte.
+- `packaging/linux/PKGBUILD` monta o pacote do Arch a partir do `.tar.gz`.
+- `packaging/linux/test.sh` testa um pacote instalado: abre a janela em uma tela virtual e fala
+  com ela pelo `lk`. O workflow faz isso no Debian, no Ubuntu e no Arch.
+
+Para montar à mão: `cargo build --release --workspace && packaging/linux/build.sh`.
 
 ## Página do projeto
 
@@ -144,6 +156,7 @@ tests/renderer.rs     teste do renderizador: redesenhar uma parte não muda o re
 assets/               ícone: desenhos, .png, .ico e o arquivo de recursos do Windows
 config.example.json   exemplo do arquivo de contas do lk claude
 docs/                 imagens deste README
+packaging/linux/      pacotes para Linux: .tar.gz, .deb e Arch
 installer/            instalador para Windows (Inno Setup) e o teste dele
 scripts/win.sh        build e instalação para desenvolvimento
 scripts/lk-wsl.sh     o comando lk para um shell do WSL

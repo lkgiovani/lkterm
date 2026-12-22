@@ -1,5 +1,5 @@
-# Checks each push: format, lints and tests on Linux, then the Windows
-# build with its installer.
+# Checks each push: format, lints and tests on Linux, then the
+# packages for Windows and Linux.
 name: ci
 
 on:

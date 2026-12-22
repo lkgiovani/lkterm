@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=lkterm
+GenericName=Terminal
+GenericName[pt_BR]=Terminal
+Comment=A terminal with tabs in a tree
+Comment[pt_BR]=Terminal com abas em árvore
+Exec=lkterm
+Icon=lkterm
+Terminal=false
+Categories=System;TerminalEmulator;
+Keywords=terminal;shell;console;claude;
+StartupWMClass=lkterm

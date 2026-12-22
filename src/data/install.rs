@@ -54,6 +54,13 @@ impl Install {
     }
 }
 
+/// This program came from a package of the Linux distribution. The package
+/// manager updates it and removes it.
+pub fn from_package() -> bool {
+    cfg!(target_os = "linux")
+        && std::env::current_exe().is_ok_and(|program| program.starts_with("/usr/bin"))
+}
+
 /// What the installer wrote in the registry of the user.
 #[cfg(windows)]
 fn registered() -> Option<Install> {

@@ -4,6 +4,7 @@ use iced::widget::{button, column, container, row, scrollable, space, text};
 use iced::{Alignment, Background, Border, Color, Element, Length};
 
 use crate::app::settings::{Message, Settings, Update};
+use crate::data::install;
 use crate::data::prefs::{Prefs, SLEEP_CHOICES};
 use crate::data::profile::Profile;
 use crate::data::update::Version;
@@ -183,6 +184,7 @@ fn sleep_label(minutes: u32) -> String {
 fn version<'a>(settings: &'a Settings) -> Element<'a, Message> {
     let origin = match &settings.install {
         Some(install) => format!("Instalado em {}", install.directory.display()),
+        None if install::from_package() => "Instalado por um pacote do sistema.".to_string(),
         None => "Cópia avulsa: ela não veio do instalador.".to_string(),
     };
 
@@ -260,6 +262,9 @@ fn update<'a>(settings: &'a Settings) -> Element<'a, Message> {
 }
 
 fn uninstall<'a>(settings: &'a Settings) -> Element<'a, Message> {
+    if install::from_package() {
+        return note("Para remover, use o gerenciador de pacotes do sistema.");
+    }
     if settings.install.is_none() {
         return note(
             "Esta cópia não veio do instalador. Para remover, apague a pasta do programa.",

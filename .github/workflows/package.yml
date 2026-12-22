@@ -1,6 +1,8 @@
-# Builds lkterm for Windows, makes the .zip file and the installer, and
-# tests the installer on the build machine. ci.yml calls it for each push.
-# release.yml calls it for each version.
+# Builds lkterm and makes the files of a release, and tests each one:
+#   windows   the .zip file and the installer
+#   linux     the .tar.gz file and the .deb file
+#   arch      the package for Arch, from the .tar.gz file
+# ci.yml calls it for each push. release.yml calls it for each version.
 name: package
 
 on:
@@ -56,14 +58,92 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Test the installer
         run: installer\test.ps1 -Setup (Get-Item dist\lkterm-*-setup.exe).FullName
-      - name: Checksums
-        run: |
-          Get-ChildItem dist -File |
-            ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } |
-            Set-Content dist\SHA256SUMS.txt
-          Get-Content dist\SHA256SUMS.txt
       - uses: actions/upload-artifact@v7
         with:
           name: lkterm-windows
           path: dist/
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-latest
+    # The programs need the glibc of the system that built them, or a newer
+    # one. This one is old enough for Debian 12 and Ubuntu 22.04.
+    container: ubuntu:22.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates curl git xz-utils
+      - uses: actions/checkout@v7
+      - name: Rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build
+        run: cargo build --release --workspace --locked
+      - name: Packages
+        run: packaging/linux/build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lkterm-linux
+          path: dist/
+          if-no-files-found: error
+
+  debian:
+    needs: linux
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        image: ["debian:12", "debian:stable", "ubuntu:22.04", "ubuntu:latest"]
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: lkterm-linux
+          path: dist
+      - name: Install
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ./dist/lkterm_*_amd64.deb xauth xvfb
+      - name: Test the package
+        run: packaging/linux/test.sh "$(dpkg-query -W -f '${Version}' lkterm)"
+
+  arch:
+    needs: linux
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Tools
+        run: pacman -Syu --noconfirm --needed base-devel xorg-server-xvfb
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: lkterm-linux
+          path: dist
+      - name: Package
+        run: |
+          # makepkg refuses to run as root.
+          useradd --create-home builder
+          install -d -o builder build
+          cp packaging/linux/PKGBUILD dist/lkterm-*-linux-x64.tar.gz build/
+          VERSION=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          cd build
+          # The dependencies are for the install below, not for this step.
+          runuser -u builder -- env VERSION="$VERSION" makepkg --nodeps
+      - name: Install
+        run: pacman -U --noconfirm build/lkterm-*.pkg.tar.zst
+      - name: Test the package
+        run: packaging/linux/test.sh "$(pacman -Q lkterm | cut -d' ' -f2 | cut -d- -f1)"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lkterm-arch
+          path: build/lkterm-*.pkg.tar.zst
           if-no-files-found: error

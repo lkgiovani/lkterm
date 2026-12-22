@@ -18,7 +18,7 @@ serde_json = "1"
 
 [package]
 name = "lkterm"
-description = "A terminal for Windows with tabs in a tree."
+description = "A terminal for Windows and Linux with tabs in a tree."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
