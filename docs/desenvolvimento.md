@@ -62,7 +62,9 @@ Cada push também roda o workflow `ci`: formato, lints, testes e o mesmo build c
 O teste do instalador (`installer/test.ps1`) instala, atualiza com uma janela aberta e
 desinstala na máquina do GitHub.
 
-O instalador usa o [Inno Setup](https://jrsoftware.org/isinfo.php). Para montar à mão no
+O instalador usa o [Inno Setup](https://jrsoftware.org/isinfo.php) 6.7 ou mais novo da série 6.
+As telas usam as cores do lkterm. As imagens vêm de `installer/wizard.svg` e `assets/icon.svg`:
+depois de mudar um deles, rode `scripts/icon.sh`. Para montar à mão no
 Windows: `iscc /DAppVersion=0.2.0 installer\lkterm.iss`.
 
 ## Página do projeto
@@ -146,7 +148,7 @@ installer/            instalador para Windows (Inno Setup) e o teste dele
 scripts/win.sh        build e instalação para desenvolvimento
 scripts/lk-wsl.sh     o comando lk para um shell do WSL
 scripts/release.sh    prepara uma versão
-scripts/icon.sh       desenha os arquivos do ícone
+scripts/icon.sh       desenha os arquivos do ícone e as imagens do instalador
 .github/workflows/    ci, package (build e instalador) e release
 ```
 

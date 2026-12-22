@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
-# Draws the icon files from the two drawings in assets/.
+# Draws the icon files and the pictures of the installer.
 #
 #   assets/icon.svg        the full icon, for 40 pixels and more
 #   assets/icon-small.svg  the logo alone, for 32 pixels and less
+#   installer/wizard.svg   the picture at the left of the installer
 #
 # It writes:
 #
 #   assets/icon.png        512 pixels, for the README
 #   assets/icon.ico        all the sizes that Windows asks for
+#   installer/wizard-*.png and installer/small-*.png
+#                          one picture for each scale of the screen
 #
 # Run it after a change to one of the drawings, and commit the result.
 # It needs resvg (`cargo install resvg`) and python3.
@@ -35,6 +38,14 @@ for size in "${full_sizes[@]}"; do
 done
 resvg --width 512 --height 512 assets/icon.svg assets/icon.png
 
+# The sizes that Inno Setup uses at 100, 125, 150, 200 and 250 %.
+for size in 202x386 269x515 336x643 430x824 534x1022; do
+  resvg --width "${size%x*}" --height "${size#*x}" installer/wizard.svg "installer/wizard-${size%x*}.png"
+done
+for size in 58 77 97 124 159; do
+  resvg --width "$size" --height "$size" assets/icon.svg "installer/small-$size.png"
+done
+
 # An .ico file is a list of pictures. Windows reads PNG pictures in it.
 python3 - "$work" assets/icon.ico "${small_sizes[@]}" "${full_sizes[@]}" <<'EOF'
 import pathlib
@@ -55,4 +66,4 @@ for size, picture in zip(sizes, pictures):
 pathlib.Path(out).write_bytes(header + entries + b"".join(pictures))
 EOF
 
-ls -l assets/icon.png assets/icon.ico
+ls -l assets/icon.png assets/icon.ico installer/*.png

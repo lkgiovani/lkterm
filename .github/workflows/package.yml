@@ -44,9 +44,15 @@ jobs:
           Compress-Archive -Path $files -DestinationPath "dist\lkterm-${{ steps.version.outputs.version }}-windows-x64.zip"
       - name: Installer
         run: |
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y }
-          & $iscc "/DAppVersion=${{ steps.version.outputs.version }}" installer\lkterm.iss
+          # The dark pages need Inno Setup 6.7. The build machine can have an
+          # older one, so take a fixed version.
+          $inno = "$env:RUNNER_TEMP\innosetup.exe"
+          Invoke-WebRequest https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe -OutFile $inno
+          if ((Get-FileHash $inno -Algorithm SHA256).Hash -ne "a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c") { throw "Inno Setup has another checksum." }
+          $directory = "$env:RUNNER_TEMP\innosetup"
+          $setup = Start-Process $inno -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/CURRENTUSER", "/PORTABLE=1", "/DIR=$directory" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Inno Setup did not install." }
+          & "$directory\ISCC.exe" "/DAppVersion=${{ steps.version.outputs.version }}" installer\lkterm.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Test the installer
         run: installer\test.ps1 -Setup (Get-Item dist\lkterm-*-setup.exe).FullName

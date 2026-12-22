@@ -46,9 +46,9 @@ impl Install {
     /// caller must close it.
     pub fn uninstall(&self) -> io::Result<()> {
         // The window asked the user already. The uninstaller does not ask
-        // again.
+        // again: it shows the progress and the last page.
         Command::new(&self.uninstaller)
-            .arg("/SILENT")
+            .args(["/SILENT", "/PAGES=end"])
             .spawn()
             .map(drop)
     }
@@ -66,13 +66,22 @@ fn registered() -> Option<Install> {
         ))
         .ok()?;
     let directory: String = key.get_value("Inno Setup: App Path").ok()?;
-    // The path of the uninstaller, between quotes.
     let uninstaller: String = key.get_value("UninstallString").ok()?;
 
     Some(Install {
         directory: PathBuf::from(directory),
-        uninstaller: PathBuf::from(uninstaller.trim_matches('"')),
+        uninstaller: PathBuf::from(program_of(&uninstaller)),
     })
+}
+
+/// The program of a command such as `"C:\lkterm\unins000.exe" /SILENT`.
+/// A path without quotes has no arguments.
+#[cfg(any(windows, test))]
+fn program_of(command: &str) -> &str {
+    command
+        .strip_prefix('"')
+        .and_then(|rest| rest.split_once('"'))
+        .map_or(command, |(program, _)| program)
 }
 
 #[cfg(not(windows))]
@@ -180,6 +189,19 @@ mod tests {
     }
 
     #[test]
+    fn the_uninstaller_is_the_program_of_its_command() {
+        let program = r"C:\Program Files\lkterm\unins000.exe";
+
+        for command in [
+            format!("\"{program}\" /SILENT /PAGES=all"),
+            format!("\"{program}\""),
+            program.to_string(),
+        ] {
+            assert_eq!(program_of(&command), program);
+        }
+    }
+
+    #[test]
     fn a_directory_is_the_same_under_another_spelling() {
         let directory = std::env::temp_dir();
 
@@ -196,6 +218,7 @@ mod tests {
         // The installer writes "{{" for one "{".
         assert!(installer.contains(&format!("AppId={{{APP_ID}")));
         assert!(installer.contains(&format!("'{RUNNING_MUTEX}'")));
+        assert!(installer.contains("{param:PAGES|}"));
         for program in ["lkterm", "lk"] {
             assert!(installer.contains(&format!("MoveAside('{program}')")));
         }
